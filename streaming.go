@@ -712,6 +712,13 @@ func newCancelOnCloseReadCloser(rc io.ReadCloser, cancel func()) io.ReadCloser {
 	return &cancelOnCloseReadCloser{ReadCloser: rc, cancel: cancel}
 }
 
+func (c *cancelOnCloseReadCloser) WriteTo(w io.Writer) (int64, error) {
+	if wt, ok := c.ReadCloser.(io.WriterTo); ok {
+		return wt.WriteTo(w)
+	}
+	return io.Copy(w, struct{ io.Reader }{c.ReadCloser})
+}
+
 func (c *cancelOnCloseReadCloser) Close() error {
 	c.closeOnce.Do(func() {
 		c.closeErr = c.ReadCloser.Close()
@@ -720,6 +727,58 @@ func (c *cancelOnCloseReadCloser) Close() error {
 		}
 	})
 	return c.closeErr
+}
+
+// eofCloseReadCloser invokes onDone once when the underlying stream reaches
+// io.EOF, finishes WriteTo, or is Closed, while forwarding io.WriterTo.
+type eofCloseReadCloser struct {
+	io.ReadCloser
+	onDone    func()
+	doneOnce  sync.Once
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func newEOFCloseReadCloser(rc io.ReadCloser, onDone func()) io.ReadCloser {
+	return &eofCloseReadCloser{ReadCloser: rc, onDone: onDone}
+}
+
+func (e *eofCloseReadCloser) notifyDone() {
+	e.doneOnce.Do(func() {
+		if e.onDone != nil {
+			e.onDone()
+		}
+	})
+}
+
+func (e *eofCloseReadCloser) Read(p []byte) (int, error) {
+	n, err := e.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		e.notifyDone()
+	}
+	return n, err
+}
+
+func (e *eofCloseReadCloser) WriteTo(w io.Writer) (int64, error) {
+	var (
+		n   int64
+		err error
+	)
+	if wt, ok := e.ReadCloser.(io.WriterTo); ok {
+		n, err = wt.WriteTo(w)
+	} else {
+		n, err = io.Copy(w, struct{ io.Reader }{e.ReadCloser})
+	}
+	e.notifyDone()
+	return n, err
+}
+
+func (e *eofCloseReadCloser) Close() error {
+	e.closeOnce.Do(func() {
+		e.closeErr = e.ReadCloser.Close()
+		e.notifyDone()
+	})
+	return e.closeErr
 }
 
 type cancelWriteSink struct {

@@ -30,8 +30,10 @@ type Group struct {
 	nextIdx int
 	closing bool
 
-	wg      sync.WaitGroup
-	timeout time.Duration
+	wg           sync.WaitGroup
+	shutdownOnce sync.Once
+	shutdownErr  error
+	timeout      time.Duration
 }
 
 type groupCacheState struct {
@@ -240,47 +242,48 @@ func (r *Group) Shutdown(timeout time.Duration) error {
 		timeout = r.timeout
 	}
 
-	r.mu.Lock()
-	if r.closing {
+	r.shutdownOnce.Do(func() {
+		r.mu.Lock()
+		r.closing = true
+		var droppedJobs []queuedJob
+		for cacheID, state := range r.caches {
+			if !state.closed {
+				state.closed = true
+				state.cancel()
+			}
+			dropped := len(state.queue)
+			for len(state.queue) > 0 {
+				droppedJobs = append(droppedJobs, <-state.queue)
+			}
+			r.cacheCloseDoneLocked(state)
+			_ = level.Info(r.logger).Log("msg", "closing cache runtime", "cache_id", cacheID, "dropped_jobs", dropped, "timeout", timeout)
+		}
+		r.cond.Broadcast()
 		r.mu.Unlock()
-		return nil
-	}
-	r.closing = true
-	var droppedJobs []queuedJob
-	for cacheID, state := range r.caches {
-		if !state.closed {
-			state.closed = true
-			state.cancel()
-		}
-		dropped := len(state.queue)
-		for len(state.queue) > 0 {
-			droppedJobs = append(droppedJobs, <-state.queue)
-		}
-		r.cacheCloseDoneLocked(state)
-		_ = level.Info(r.logger).Log("msg", "closing cache runtime", "cache_id", cacheID, "dropped_jobs", dropped, "timeout", timeout)
-	}
-	r.cond.Broadcast()
-	r.mu.Unlock()
 
-	for _, job := range droppedJobs {
-		if job.job.Discard != nil {
-			job.job.Discard(DropReasonShutdown)
+		for _, job := range droppedJobs {
+			if job.job.Discard != nil {
+				job.job.Discard(DropReasonShutdown)
+			}
 		}
-	}
 
-	done := make(chan struct{})
-	go func() {
-		r.wg.Wait()
-		close(done)
-	}()
+		done := make(chan struct{})
+		go func() {
+			r.wg.Wait()
+			close(done)
+		}()
 
-	select {
-	case <-done:
-		return nil
-	case <-time.After(timeout):
-		_ = level.Warn(r.logger).Log("msg", "group runtime shutdown timed out", "timeout", timeout)
-		return ErrShutdownTimeout
-	}
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+			r.shutdownErr = nil
+		case <-timer.C:
+			_ = level.Warn(r.logger).Log("msg", "group runtime shutdown timed out", "timeout", timeout)
+			r.shutdownErr = ErrShutdownTimeout
+		}
+	})
+	return r.shutdownErr
 }
 
 func (r *Group) workerLoop(_ int) {
@@ -409,10 +412,12 @@ func (r *Group) notifyCacheActivityLocked(state *groupCacheState) {
 }
 
 func (r *Group) waitForCacheClose(cacheID string, done <-chan struct{}, timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case <-done:
 		return nil
-	case <-time.After(timeout):
+	case <-timer.C:
 		_ = level.Warn(r.logger).Log("msg", "cache close timed out", "cache_id", cacheID, "timeout", timeout)
 		return ErrShutdownTimeout
 	}

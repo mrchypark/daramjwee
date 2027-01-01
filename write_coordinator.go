@@ -11,7 +11,8 @@ import (
 var ErrTopWriteInvalidated = errors.New("daramjwee: top-tier write invalidated")
 
 type topWriteManager struct {
-	coords sync.Map
+	coords   sync.Map
+	writeSeq atomic.Uint64
 }
 
 type fanoutWriteManager struct {
@@ -60,11 +61,14 @@ func (m *topWriteManager) coordinator(key string) *writeCoordinator {
 			return coord
 		}
 
+		seq := m.writeSeq.Load()
 		coord := &writeCoordinator{
-			manager:    m,
-			key:        key,
-			references: 1,
+			manager:        m,
+			key:            key,
+			references:     1,
+			nextGeneration: seq,
 		}
+		coord.committedGeneration.Store(seq)
 		if _, loaded := m.coords.LoadOrStore(key, coord); !loaded {
 			return coord
 		}
@@ -213,7 +217,7 @@ func (m *topWriteManager) currentGeneration(key string) *topWriteGeneration {
 func (m *topWriteManager) snapshotGeneration(key string) (*writeCoordinator, uint64) {
 	value, ok := m.coords.Load(key)
 	if !ok {
-		return nil, 0
+		return nil, m.writeSeq.Load()
 	}
 	coord, _ := value.(*writeCoordinator)
 	return coord, coord.committedGeneration.Load()
@@ -266,6 +270,14 @@ func (c *writeCoordinator) reserveGenerationLocked() uint64 {
 
 func (c *writeCoordinator) advanceCommittedLocked() {
 	generation := c.reserveGenerationLocked()
+	if c.manager != nil {
+		if global := c.manager.writeSeq.Add(1); global > generation {
+			generation = global
+			if c.nextGeneration < generation {
+				c.nextGeneration = generation
+			}
+		}
+	}
 	c.committedGeneration.Store(generation)
 	c.pruneReservationsThroughLocked(generation)
 }
@@ -624,16 +636,16 @@ func (c *DaramjweeCache) openTopWrite(ctx context.Context, key string, metadata 
 		reserve, begin = coord.reserveBestEffort, coord.beginBestEffort
 	}
 	if staging, ok := store.(StagingStore); ok {
-		generation, err := reserve(ctx, expected)
-		if err != nil {
+		generation, reserveErr := reserve(ctx, expected)
+		if reserveErr != nil {
 			coord.releaseReference()
-			return nil, err
+			return nil, reserveErr
 		}
-		sink, err := staging.BeginStagedSet(ctx, key, metadata)
-		if err != nil {
+		sink, sinkErr := staging.BeginStagedSet(ctx, key, metadata)
+		if sinkErr != nil {
 			coord.unregisterReservation(generation)
 			coord.releaseReference()
-			return nil, err
+			return nil, sinkErr
 		}
 		return &coordinatedStagedTopWriteSink{
 			sink:          sink,

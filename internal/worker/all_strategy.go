@@ -83,10 +83,12 @@ func (s *AllStrategy) Shutdown(timeout time.Duration) error {
 		close(doneCh)
 	}()
 
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case <-doneCh:
 		return nil
-	case <-time.After(timeout):
+	case <-timer.C:
 		_ = level.Error(s.logger).Log("msg", "AllStrategy shutdown timed out", "timeout", timeout)
 		return ErrShutdownTimeout
 	}

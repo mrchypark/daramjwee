@@ -1,6 +1,7 @@
 package daramjwee
 
 import (
+	"errors"
 	"io"
 	"sync"
 )
@@ -76,6 +77,30 @@ type outcomeReader struct {
 
 func newOutcomeReader(source io.ReadCloser, session *ReadSession) io.ReadCloser {
 	return &outcomeReader{ReadCloser: source, session: session}
+}
+
+func (r *outcomeReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		_ = r.session.Finish(OutcomeEOF)
+	}
+	return n, err
+}
+
+func (r *outcomeReader) WriteTo(w io.Writer) (int64, error) {
+	var (
+		n   int64
+		err error
+	)
+	if wt, ok := r.ReadCloser.(io.WriterTo); ok {
+		n, err = wt.WriteTo(w)
+	} else {
+		n, err = io.Copy(w, struct{ io.Reader }{r.ReadCloser})
+	}
+	if err == nil {
+		_ = r.session.Finish(OutcomeEOF)
+	}
+	return n, err
 }
 
 func (r *outcomeReader) Close() error {

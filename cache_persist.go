@@ -63,6 +63,10 @@ func (c *DaramjweeCache) schedulePersistFromTop(ctx context.Context, key string,
 		jobGeneration := expectedGeneration.retain()
 		job := func(jobCtx context.Context) {
 			defer jobGeneration.release()
+			if !jobGeneration.coord.canAttemptExpectedTopWrite(jobGeneration.generation) {
+				c.infoLog("msg", "skipping background set because top-tier state changed", "key", key, "dest_tier", destTierIndex)
+				return
+			}
 			persistCtx := overlayContextValues(jobCtx, valueCtx)
 			c.infoLog("msg", "starting background set", "key", key, "dest_tier", destTierIndex)
 			srcStream, meta, err := c.getStreamFromStore(persistCtx, srcStore, key)
@@ -104,11 +108,9 @@ func (c *DaramjweeCache) schedulePersistFromTop(ctx context.Context, key string,
 			c.infoLog("msg", "background set successful", "key", key, "dest_tier", destTierIndex)
 		}
 
-		if err := c.runtime.Submit(c.cacheID, JobKindPersist, runtime.Job{Run: job, Discard: func(_ runtime.DropReason) {
+		_ = c.runtime.Submit(c.cacheID, JobKindPersist, runtime.Job{Run: job, Discard: func(_ runtime.DropReason) {
 			jobGeneration.release()
 			c.warnLog("msg", "background set rejected", "key", key, "dest_tier", destTierIndex)
-		}}); err != nil {
-			c.warnLog("msg", "background set rejected", "key", key, "dest_tier", destTierIndex)
-		}
+		}})
 	}
 }
