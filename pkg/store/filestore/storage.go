@@ -2,13 +2,16 @@ package filestore
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -53,8 +56,12 @@ var (
 	ErrGenerationSuperseded = errors.New("filestore: write superseded by newer generation")
 )
 
-const encodedKeyPrefix = "b64_"
-const encodedKeyDir = "__encoded__"
+const (
+	encodedKeyPrefix      = "b64_"
+	hashedKeyPrefix       = "sha256_"
+	maxEncodedKeyFilename = 200
+	encodedKeyDir         = "__encoded__"
+)
 
 type dataPathCandidate struct {
 	path      string
@@ -140,6 +147,9 @@ func WithEviction(policy daramjwee.EvictionPolicy) Option {
 // New creates a new FileStore.
 // It ensures the base directory exists and initializes the file locking mechanism.
 func New(dir string, logger log.Logger, opts ...Option) (*FileStore, error) {
+	if logger == nil {
+		logger = log.NewNopLogger()
+	}
 	dir = filepath.Clean(dir)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create base directory %s: %w", dir, err)
@@ -222,6 +232,14 @@ func (fs *FileStore) GetStream(ctx context.Context, key string) (io.ReadCloser, 
 		fs.policy.Touch(key)
 		fs.mu.Unlock()
 
+		// In atomic-rename mode on Unix, an open file descriptor stays valid
+		// across concurrent rename/unlink, so release the stripe lock immediately
+		// instead of holding it for the entire reader lifetime.
+		if !fs.useCopyWrite && runtime.GOOS != "windows" {
+			fs.lockManager.RUnlock(candidate.path)
+			return file, meta, nil
+		}
+
 		return newLockedReadCloser(file, func() { fs.lockManager.RUnlock(candidate.path) }), meta, nil
 	}
 	return nil, nil, daramjwee.ErrNotFound
@@ -302,7 +320,7 @@ func (fs *FileStore) beginStagedSet(key string, metadata *daramjwee.Metadata) (*
 			}
 		}()
 
-		if err := ctx.Err(); err != nil {
+		if err = ctx.Err(); err != nil {
 			return fmt.Errorf("filestore: commit: %w", err)
 		}
 
@@ -316,7 +334,7 @@ func (fs *FileStore) beginStagedSet(key string, metadata *daramjwee.Metadata) (*
 			fs.unlockPaths(locked)
 		}()
 
-		if err := ctx.Err(); err != nil {
+		if err = ctx.Err(); err != nil {
 			return fmt.Errorf("filestore: commit: %w", err)
 		}
 
@@ -483,13 +501,26 @@ func (fs *FileStore) legacyDataPath(key string) string {
 func (fs *FileStore) dataPathCandidates(key string) []dataPathCandidate {
 	encodedPath := fs.toDataPath(key)
 	legacyPath := fs.legacyDataPath(key)
-	if legacyPath == encodedPath {
+	if legacyPath == encodedPath || hasOversizedPathComponent(legacyPath, fs.baseDir) {
 		return []dataPathCandidate{{path: encodedPath, ambiguous: fs.isAmbiguousLegacyPath(encodedPath)}}
 	}
 	return []dataPathCandidate{
 		{path: encodedPath, ambiguous: fs.isAmbiguousLegacyPath(encodedPath)},
 		{path: legacyPath, isLegacy: true, ambiguous: fs.isAmbiguousLegacyPath(legacyPath)},
 	}
+}
+
+func hasOversizedPathComponent(fullPath, baseDir string) bool {
+	rel, err := filepath.Rel(baseDir, fullPath)
+	if err != nil {
+		return false
+	}
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if len(part) > 255 {
+			return true
+		}
+	}
+	return false
 }
 
 func (fs *FileStore) isAmbiguousLegacyPath(path string) bool {
@@ -718,8 +749,9 @@ func newLockedReadCloser(f *os.File, unlockFunc func()) io.ReadCloser {
 
 // Close closes the underlying file and executes the unlock function.
 func (lrc *lockedReadCloser) Close() error {
+	err := lrc.File.Close()
 	lrc.unlockOnce.Do(lrc.unlockFunc)
-	return lrc.File.Close()
+	return err
 }
 
 type stagedFileWriteSink struct {
@@ -834,17 +866,17 @@ func (fs *FileStore) initializeCurrentSize() error {
 		}
 
 		// Get file info for size
-		info, err := entry.Info()
-		if err != nil {
+		info, infoErr := entry.Info()
+		if infoErr != nil {
 			continue
 		}
 
 		path := filepath.Join(fs.baseDir, name)
-		key, err := fs.storedKeyForPath(path, name)
-		if err != nil {
+		key, keyErr := fs.storedKeyForPath(path, name)
+		if keyErr != nil {
 			// If we can't read metadata for an ambiguous legacy path, propagate the error
 			if fs.isAmbiguousLegacyPath(path) {
-				return err
+				return keyErr
 			}
 			continue
 		}
@@ -862,7 +894,11 @@ func (fs *FileStore) initializeCurrentSize() error {
 
 	// Process encoded key directory
 	encodedDir := filepath.Join(fs.baseDir, encodedKeyDir)
-	if encodedEntries, err := os.ReadDir(encodedDir); err == nil {
+	encodedEntries, err := os.ReadDir(encodedDir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil {
 		for _, entry := range encodedEntries {
 			if entry.IsDir() {
 				continue
@@ -876,14 +912,14 @@ func (fs *FileStore) initializeCurrentSize() error {
 			}
 
 			// Get file info for size
-			info, err := entry.Info()
-			if err != nil {
+			info, infoErr := entry.Info()
+			if infoErr != nil {
 				continue
 			}
 
 			path := filepath.Join(encodedDir, name)
-			key, err := fs.storedKeyForPath(path, filepath.ToSlash(filepath.Join(encodedKeyDir, name)))
-			if err != nil {
+			key, keyErr := fs.storedKeyForPath(path, filepath.ToSlash(filepath.Join(encodedKeyDir, name)))
+			if keyErr != nil {
 				continue
 			}
 
@@ -961,7 +997,7 @@ func (fs *FileStore) pruneGenerationIfIdle(key string) {
 }
 
 func (fs *FileStore) storedKeyForPath(path, relPath string) (string, error) {
-	if fs.isAmbiguousLegacyPath(path) {
+	if fs.isAmbiguousLegacyPath(path) || strings.HasPrefix(filepath.Base(relPath), hashedKeyPrefix) {
 		storedKey, storedKeyPresent, err := fs.readStoredKeyForCandidate(path)
 		if err != nil {
 			return "", err
@@ -1003,6 +1039,7 @@ func (fs *FileStore) updateAfterSet(key string, newFileSize int64, generation ui
 	projectedSize := fs.currentSize
 	scheduled := make(map[string]struct{})
 	if fs.capacity > 0 {
+		skippedSelf := false
 		for projectedSize > fs.capacity {
 			candidates := fs.policy.Evict()
 			if len(candidates) == 0 {
@@ -1010,16 +1047,23 @@ func (fs *FileStore) updateAfterSet(key string, newFileSize int64, generation ui
 			}
 			// Keep the entry that this commit just published.
 			var filteredCandidates []string
+			sawSelf := false
 			for _, candidate := range candidates {
-				if candidate != key {
-					if _, alreadyScheduled := scheduled[candidate]; alreadyScheduled {
-						continue
-					}
-					filteredCandidates = append(filteredCandidates, candidate)
+				if candidate == key {
+					sawSelf = true
+					skippedSelf = true
+					continue
 				}
+				if _, alreadyScheduled := scheduled[candidate]; alreadyScheduled {
+					continue
+				}
+				filteredCandidates = append(filteredCandidates, candidate)
 			}
 
 			if len(filteredCandidates) == 0 {
+				if sawSelf && len(fs.fileSizes)-len(scheduled) > 1 {
+					continue
+				}
 				// If only the current key was a candidate, we can't evict it now.
 				// This means the cache might temporarily exceed capacity.
 				_ = level.Warn(fs.logger).Log("msg", "eviction failed, policy only suggested evicting the key being written", "key", key)
@@ -1033,6 +1077,11 @@ func (fs *FileStore) updateAfterSet(key string, newFileSize int64, generation ui
 					projectedSize -= size
 				}
 			}
+		}
+		if skippedSelf {
+			// Policy.Evict() removes returned candidates internally; re-add the
+			// kept key so it is never permanently orphaned from eviction tracking.
+			fs.policy.Add(key, newFileSize)
 		}
 	}
 
@@ -1111,7 +1160,12 @@ func (fs *FileStore) removeLegacyPathOnly(key string) error {
 }
 
 func encodeKey(key string) string {
-	return encodedKeyPrefix + base64.RawURLEncoding.EncodeToString([]byte(key))
+	encoded := encodedKeyPrefix + base64.RawURLEncoding.EncodeToString([]byte(key))
+	if len(encoded) <= maxEncodedKeyFilename {
+		return encoded
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hashedKeyPrefix + hex.EncodeToString(sum[:])
 }
 
 func decodeStoredKey(relPath string) (string, bool) {
