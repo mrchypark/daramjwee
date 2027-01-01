@@ -72,7 +72,7 @@ func TestStore_ConcurrentInstancesKeepDifferentKeysInSameShard(t *testing.T) {
 	base := objstore.NewInMemBucket()
 	bucket := &checkpointRaceBucket{Bucket: base, release: make(chan struct{})}
 	keyA := "concurrent-a"
-	keyB := ""
+	var keyB string
 	for i := 0; ; i++ {
 		candidate := "concurrent-b-" + strconv.Itoa(i)
 		if shardForKey(candidate) == shardForKey(keyA) {

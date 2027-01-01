@@ -29,9 +29,9 @@ type Config struct {
 
 // Runtime manages background jobs for one or more caches.
 //
-// Submit enqueues a job. On success (nil error returned), the runtime guarantees
-// that exactly one of job.Run or job.Discard will be called. On error, the caller
-// must handle cleanup themselves (typically by calling job.Discard(reason)).
+// Submit enqueues a job. The runtime guarantees that exactly one of job.Run or
+// job.Discard is called, including calling job.Discard(DropReasonRejected)
+// before returning ErrRejected.
 type Runtime interface {
 	Register(cacheID string, cfg Config) error
 	Submit(cacheID string, kind JobKind, job Job) error
