@@ -26,7 +26,6 @@ import (
 	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
-	"github.com/mrchypark/daramjwee/internal/stripedlock"
 	"github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/blockcache"
 	internalcatalog "github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/catalog"
 	"github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/rangeio"
@@ -95,7 +94,6 @@ type Store struct {
 	updateCatalog       func(string, func(localCatalogEntry, bool) (localCatalogEntry, bool)) (bool, error)
 	updateCatalogState  func(map[string]localCatalogEntry, map[string]localCatalogEntry, map[string]uploadPlan, []string) (bool, error)
 	syncCatalog         func() error
-	lockManager         *stripedlock.Manager
 	manifestCache       *manifestCache
 	instanceID          string
 	versionSeq          atomic.Uint64
@@ -174,7 +172,6 @@ func New(bucket objstore.Bucket, logger log.Logger, opts ...Option) *Store {
 		blockCache:         blockcache.New(cfg.blockCacheBytes),
 		pageCache:          blockcache.New(cfg.pageCacheBytes),
 		catalog:            cat,
-		lockManager:        stripedlock.New(2048),
 		instanceID:         newInstanceID(),
 		initErr:            initErr,
 		segmentRefs:        make(map[string]int),

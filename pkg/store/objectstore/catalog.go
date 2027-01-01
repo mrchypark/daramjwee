@@ -46,8 +46,6 @@ func (s *Store) loadLiveLocalEntry(ctx context.Context, key string) (localCatalo
 		return localCatalogEntry{}, false, uncertainRead(ctx, acquireErr)
 	}
 	defer s.flushRun.release()
-	s.lockManager.Lock(key)
-	defer s.lockManager.Unlock(key)
 
 	latest, ok, err := s.loadLocalEntry(key)
 	if err != nil || !ok {
