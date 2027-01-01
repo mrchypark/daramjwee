@@ -1636,3 +1636,25 @@ func TestFileStore_GetStreamAtomicModeDoesNotBlockConcurrentWriter(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, "v1-body", string(got1))
 }
+
+func TestFileStore_InitializeCurrentSizeCountsNestedLegacyFiles(t *testing.T) {
+	dir := t.TempDir()
+	nestedPath := filepath.Join(dir, "nested", "sub", "item")
+	require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o755))
+
+	// Write a valid legacy cache file in a nested subdirectory.
+	metaJSON := []byte(`{"CacheTag":"legacy-nested","IsNegative":false,"CachedAt":"0001-01-01T00:00:00Z"}`)
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(metaJSON)))
+	payload := make([]byte, 0, len(lenBuf)+len(metaJSON)+len("nested-body"))
+	payload = append(payload, lenBuf[:]...)
+	payload = append(payload, metaJSON...)
+	payload = append(payload, []byte("nested-body")...)
+	require.NoError(t, os.WriteFile(nestedPath, payload, 0o644))
+
+	fs, err := New(dir, log.NewNopLogger())
+	require.NoError(t, err)
+
+	assert.Equal(t, int64(len(payload)), fs.currentSize, "nested legacy file size must be counted on startup")
+	assert.Contains(t, fs.fileSizes, "nested/sub/item")
+}

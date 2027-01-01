@@ -842,43 +842,43 @@ func (fs *FileStore) initializeCurrentSize() error {
 	var currentSize int64
 	var policyOperations []policyOperation
 
-	// Process root-level files (legacy paths)
-	entries, err := os.ReadDir(fs.baseDir)
-	if err != nil {
-		return err
-	}
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	// Process legacy paths (both root-level and nested subdirectories, excluding encodedKeyDir)
+	walkErr := filepath.WalkDir(fs.baseDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-
+		if path == fs.baseDir {
+			return nil
+		}
 		name := entry.Name()
-
-		// Skip temporary files
+		if entry.IsDir() {
+			if path == filepath.Join(fs.baseDir, encodedKeyDir) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if strings.HasPrefix(name, "daramjwee-tmp-") {
-			continue
+			return nil
 		}
 
-		// Skip the encoded key directory marker
-		if name == encodedKeyDir {
-			continue
+		rel, relErr := filepath.Rel(fs.baseDir, path)
+		if relErr != nil {
+			return nil //nolint:nilerr // skip unreadable relative path during startup scan
 		}
+		relSlash := filepath.ToSlash(rel)
 
-		// Get file info for size
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			continue
+			return nil //nolint:nilerr // skip vanished/unreadable file during startup scan
 		}
 
-		path := filepath.Join(fs.baseDir, name)
-		key, keyErr := fs.storedKeyForPath(path, name)
+		key, keyErr := fs.storedKeyForPath(path, relSlash)
 		if keyErr != nil {
 			// If we can't read metadata for an ambiguous legacy path, propagate the error
 			if fs.isAmbiguousLegacyPath(path) {
 				return keyErr
 			}
-			continue
+			return nil
 		}
 
 		size := info.Size()
@@ -890,6 +890,10 @@ func (fs *FileStore) initializeCurrentSize() error {
 		fileSizes[key] = size
 		currentSize += size
 		policyOperations = append(policyOperations, policyOperation{key: key, size: size})
+		return nil
+	})
+	if walkErr != nil {
+		return walkErr
 	}
 
 	// Process encoded key directory
