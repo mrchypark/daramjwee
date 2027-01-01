@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
@@ -21,7 +22,7 @@ func TestStore_BlockCacheWarmHitAvoidsRemoteRangeRead(t *testing.T) {
 	bucket := &countingRangeBucket{Bucket: objstore.NewInMemBucket()}
 	seedRemotePackedStore(t, ctx, bucket, "warm-key", strings.Repeat("a", 96))
 
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1024),
 		WithPageSize(64),
@@ -45,7 +46,7 @@ func TestStore_BlockCacheDoesNotShareCallerContextAcrossConcurrentMisses(t *test
 	}
 	seedRemotePackedStore(t, ctx, bucket, "coalesce-key", strings.Repeat("b", 32))
 
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1024),
 		WithPageSize(64),
@@ -85,7 +86,7 @@ func TestStore_BlockCacheDoesNotShareCallerContextAcrossConcurrentMisses(t *test
 func TestStore_BlockCacheUsesSegmentPathAndBlockIndexNotLogicalKey(t *testing.T) {
 	ctx := context.Background()
 	bucket := &countingRangeBucket{Bucket: objstore.NewInMemBucket()}
-	flushed := New(bucket, log.NewNopLogger(),
+	flushed := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1024),
 		WithPageSize(64),
@@ -108,7 +109,7 @@ func TestStore_BlockCacheUsesSegmentPathAndBlockIndexNotLogicalKey(t *testing.T)
 	}
 	require.NoError(t, flushed.flushPending(ctx))
 
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1024),
 		WithPageSize(64),
@@ -128,7 +129,7 @@ func TestStore_RemotePackedReadWithoutBlockCacheUsesSingleLogicalRange(t *testin
 	bucket := &countingRangeBucket{Bucket: objstore.NewInMemBucket()}
 	seedRemotePackedStore(t, ctx, bucket, "cold-packed-key", strings.Repeat("x", 256))
 
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1024),
 		WithPageSize(64),
@@ -148,7 +149,7 @@ func TestStore_RemotePackedReadWithoutBlockCacheDoesNotCoalesceConcurrentReaders
 	}
 	seedRemotePackedStore(t, ctx, bucket, "cold-packed-concurrent", strings.Repeat("z", 256))
 
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1024),
 		WithPageSize(64),
@@ -186,7 +187,7 @@ func TestStore_RemotePackedReadWithoutBlockCacheDoesNotCoalesceConcurrentReaders
 
 func seedRemotePackedStore(t *testing.T, ctx context.Context, bucket objstore.Bucket, key, body string) {
 	t.Helper()
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1024),
 		WithPageSize(64),

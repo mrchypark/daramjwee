@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/cache"
@@ -24,7 +24,7 @@ type UnmarshalableType struct {
 // TestGenericCache_Set_MarshalError tests that marshal errors are handled properly
 // without corrupting the cache
 func TestGenericCache_Set_MarshalError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	memStore := memstore.New(1*1024*1024, policy.NewLRU())
 
 	baseCache, err := daramjwee.New(
@@ -85,7 +85,7 @@ func TestGenericCache_Set_MarshalError(t *testing.T) {
 
 // TestGenericCache_Set_WriteError tests error handling during write operations
 func TestGenericCache_Set_WriteError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	memStore := memstore.New(1*1024*1024, policy.NewLRU())
 
 	baseCache, err := daramjwee.New(
@@ -136,7 +136,7 @@ func TestGenericCache_Set_WriteError(t *testing.T) {
 
 // TestGenericCache_Set_DataIntegrity tests that only complete, valid data is stored
 func TestGenericCache_Set_DataIntegrity(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	memStore := memstore.New(1*1024*1024, policy.NewLRU())
 
 	baseCache, err := daramjwee.New(

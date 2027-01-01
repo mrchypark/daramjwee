@@ -5,14 +5,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/mrchypark/daramjwee/internal/worker"
 )
 
 func TestStandalone_Submit(t *testing.T) {
-	manager, err := worker.NewManager("pool", log.NewNopLogger(), 1, 1, time.Second)
+	manager, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, time.Second)
 	require.NoError(t, err)
 
 	rt := NewStandalone(manager)
@@ -50,7 +51,7 @@ func TestStandalone_Submit_DiscardOnReject(t *testing.T) {
 }
 
 func TestStandalone_Submit_NoDiscardOnSuccess(t *testing.T) {
-	manager, err := worker.NewManager("pool", log.NewNopLogger(), 1, 1, time.Second)
+	manager, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, time.Second)
 	require.NoError(t, err)
 
 	rt := NewStandalone(manager)
@@ -76,7 +77,7 @@ func TestStandalone_Submit_NoDiscardOnSuccess(t *testing.T) {
 }
 
 func TestStandalone_CloseCache(t *testing.T) {
-	manager, err := worker.NewManager("pool", log.NewNopLogger(), 1, 1, time.Second)
+	manager, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, time.Second)
 	require.NoError(t, err)
 
 	rt := NewStandalone(manager)
@@ -84,7 +85,7 @@ func TestStandalone_CloseCache(t *testing.T) {
 }
 
 func TestStandalone_RemoveCache(t *testing.T) {
-	manager, err := worker.NewManager("pool", log.NewNopLogger(), 1, 1, time.Second)
+	manager, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, time.Second)
 	require.NoError(t, err)
 
 	rt := NewStandalone(manager)
@@ -92,7 +93,7 @@ func TestStandalone_RemoveCache(t *testing.T) {
 }
 
 func TestStandalone_Shutdown(t *testing.T) {
-	manager, err := worker.NewManager("pool", log.NewNopLogger(), 1, 1, time.Second)
+	manager, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, time.Second)
 	require.NoError(t, err)
 
 	rt := NewStandalone(manager)

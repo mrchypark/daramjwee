@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"reflect"
 	"strings"
 	"time"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 
 	"github.com/mrchypark/daramjwee/internal/runtime"
 	"github.com/mrchypark/daramjwee/internal/worker"
@@ -346,9 +344,9 @@ func NewNullEvictionPolicy() EvictionPolicy {
 }
 
 // New creates and configures a new DaramjweeCache instance.
-func New(logger log.Logger, opts ...Option) (Cache, error) {
+func New(logger *slog.Logger, opts ...Option) (Cache, error) {
 	if logger == nil {
-		logger = log.NewNopLogger()
+		logger = slog.New(slog.DiscardHandler)
 	}
 
 	cfg, fillLeaseTimeout, err := buildCacheConfig(cacheConstructionStandalone, nil, opts...)
@@ -462,7 +460,7 @@ func buildCacheConfig(mode cacheConstructionMode, groupCfg *GroupConfig, opts ..
 	return cfg, cfg.fillLeaseTimeout, nil
 }
 
-func newCacheFromConfig(logger log.Logger, runtime backgroundRuntime, cacheID string, cfg Config, fillLeaseTimeout time.Duration) (Cache, error) {
+func newCacheFromConfig(logger *slog.Logger, runtime backgroundRuntime, cacheID string, cfg Config, fillLeaseTimeout time.Duration) (Cache, error) {
 	cache := &DaramjweeCache{
 		logger:  logger,
 		runtime: runtime,
@@ -488,7 +486,7 @@ func newCacheFromConfig(logger log.Logger, runtime backgroundRuntime, cacheID st
 		}
 	}
 
-	_ = level.Info(logger).Log("msg", "daramjwee cache initialized", "op_timeout", cache.config.opTimeout)
+	logger.Info("daramjwee cache initialized", "op_timeout", cache.config.opTimeout)
 	return cache, nil
 }
 

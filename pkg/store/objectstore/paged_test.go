@@ -6,7 +6,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
@@ -18,7 +19,7 @@ func TestStore_PagedReadRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	store := New(
 		objstore.NewInMemBucket(),
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		WithPagedThreshold(16),
 		WithPageSize(8),
 	)
@@ -44,7 +45,7 @@ func TestStore_NonPositivePageSizeFallsBackToDefaultForPagedReads(t *testing.T) 
 	ctx := context.Background()
 	store := New(
 		objstore.NewInMemBucket(),
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		WithPagedThreshold(4),
 		WithPageSize(0),
 	)

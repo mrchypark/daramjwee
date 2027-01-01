@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
 
@@ -280,13 +281,13 @@ type topWriteLivenessStore struct {
 func topWriteLivenessStores(t *testing.T) []topWriteLivenessStore {
 	t.Helper()
 
-	fileStore, err := filestore.New(t.TempDir(), log.NewNopLogger())
+	fileStore, err := filestore.New(t.TempDir(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	objectDir := objectStoreTempDir(t)
 	objectStore := objectstore.New(
 		objstore.NewInMemBucket(),
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(objectDir),
 	)
 
@@ -303,7 +304,7 @@ func contextAwareTopWriteLivenessStores(t *testing.T) []topWriteLivenessStore {
 	objectDir := objectStoreTempDir(t)
 	objectStore := objectstore.New(
 		objstore.NewInMemBucket(),
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(objectDir),
 	)
 

@@ -7,7 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 )
@@ -17,7 +17,7 @@ func FuzzFileStoreSequentialOperations(f *testing.F) {
 	f.Add([]byte{7, 6, 5, 4, 3, 2, 1, 0})
 
 	f.Fuzz(func(t *testing.T, ops []byte) {
-		store, err := New(t.TempDir(), log.NewNopLogger())
+		store, err := New(t.TempDir(), slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatalf("new filestore: %v", err)
 		}

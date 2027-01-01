@@ -3,11 +3,9 @@ package worker
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 )
 
 // ErrShutdownTimeout is returned when a shutdown operation times out.
@@ -16,7 +14,7 @@ var ErrShutdownTimeout = errors.New("worker: shutdown timed out")
 // PoolStrategy processes jobs using a fixed-size pool of workers.
 // It implements the Strategy interface.
 type PoolStrategy struct {
-	logger       log.Logger
+	logger       *slog.Logger
 	timeout      time.Duration
 	poolSize     int
 	jobs         chan Job
@@ -29,7 +27,10 @@ type PoolStrategy struct {
 
 // NewPoolStrategy creates a new PoolStrategy with the specified logger, pool size, queue size, and job timeout.
 // If poolSize or queueSize are non-positive, default values are used.
-func NewPoolStrategy(logger log.Logger, poolSize int, queueSize int, timeout time.Duration) *PoolStrategy {
+func NewPoolStrategy(logger *slog.Logger, poolSize int, queueSize int, timeout time.Duration) *PoolStrategy {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	if poolSize <= 0 {
 		poolSize = 10 // Default pool size
 	}
@@ -52,15 +53,15 @@ func (p *PoolStrategy) start() {
 	for i := 0; i < p.poolSize; i++ {
 		go func(workerID int) {
 			defer p.wg.Done()
-			logger := log.With(p.logger, "worker_id", workerID)
-			_ = level.Info(logger).Log("msg", "worker started")
+			logger := p.logger.With("worker_id", workerID)
+			logger.Info("worker started")
 
 			for job := range p.jobs {
 				ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 				runJobSafely(logger, job, ctx)
 				cancel()
 			}
-			_ = level.Info(logger).Log("msg", "worker stopped")
+			logger.Info("worker stopped")
 		}(i)
 	}
 }
@@ -72,7 +73,7 @@ func (s *PoolStrategy) Submit(job Job) bool {
 	defer s.submitMu.Unlock()
 
 	if s.isShutdown {
-		_ = level.Warn(s.logger).Log("msg", "worker is shutdown, dropping job")
+		s.logger.Warn("worker is shutdown, dropping job")
 		return false
 	}
 
@@ -80,7 +81,7 @@ func (s *PoolStrategy) Submit(job Job) bool {
 	case s.jobs <- job:
 		return true
 	default:
-		_ = level.Warn(s.logger).Log("msg", "worker queue is full, dropping job")
+		s.logger.Warn("worker queue is full, dropping job")
 		return false
 	}
 }
@@ -109,7 +110,7 @@ func (p *PoolStrategy) Shutdown(timeout time.Duration) error {
 	case <-doneCh:
 		return nil
 	case <-timer.C:
-		_ = level.Error(p.logger).Log("msg", "shutdown timed out", "timeout", timeout)
+		p.logger.Error("shutdown timed out", "timeout", timeout)
 		return ErrShutdownTimeout
 	}
 }

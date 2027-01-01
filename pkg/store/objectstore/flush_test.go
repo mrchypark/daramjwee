@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,14 +29,14 @@ func TestStore_FlushUsesFreshCheckpointBaseWhenMemoryCacheIsEnabled(t *testing.T
 	ttl := time.Hour
 	storeA := New(
 		bucket,
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithCheckpointCache(1<<20),
 		WithCheckpointTTL(ttl),
 	)
 	storeB := New(
 		bucket,
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithCheckpointCache(1<<20),
 		WithCheckpointTTL(ttl),
@@ -82,8 +83,8 @@ func TestStore_ConcurrentInstancesKeepDifferentKeysInSameShard(t *testing.T) {
 	}
 
 	stores := []*Store{
-		New(bucket, log.NewNopLogger(), WithDir(t.TempDir())),
-		New(bucket, log.NewNopLogger(), WithDir(t.TempDir())),
+		New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir())),
+		New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir())),
 	}
 	for i, key := range []string{keyA, keyB} {
 		stores[i].autoFlush = false
@@ -101,7 +102,7 @@ func TestStore_ConcurrentInstancesKeepDifferentKeysInSameShard(t *testing.T) {
 	require.NoError(t, <-errs)
 	require.NoError(t, <-errs)
 
-	remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()))
+	remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	for _, key := range []string{keyA, keyB} {
 		stream, meta, err := remote.GetStream(ctx, key)
 		require.NoError(t, err)
@@ -122,7 +123,7 @@ func TestStore_DeleteTombstoneIsRetriedAfterReopen(t *testing.T) {
 	base := objstore.NewInMemBucket()
 	bucket := &failFirstEntryUploadBucket{Bucket: base}
 	dataDir := t.TempDir()
-	store := New(bucket, log.NewNopLogger(), WithDir(dataDir))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	store.autoFlush = false
 
 	key := "delete-recovery"
@@ -131,7 +132,7 @@ func TestStore_DeleteTombstoneIsRetriedAfterReopen(t *testing.T) {
 	require.NoError(t, store.publishManifest(ctx, key, blobPath, int64(len("legacy")), &daramjwee.Metadata{CacheTag: "v1"}))
 
 	require.Error(t, store.Delete(ctx, key))
-	reopened := New(base, log.NewNopLogger(), WithDir(dataDir))
+	reopened := New(base, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 
 	require.Eventually(t, func() bool {
@@ -142,7 +143,7 @@ func TestStore_DeleteTombstoneIsRetriedAfterReopen(t *testing.T) {
 		exists, err := base.Exists(ctx, reopened.manifestPath(key))
 		return err == nil && !exists
 	}, time.Second, 20*time.Millisecond)
-	remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()))
+	remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, remote.Close()) })
 	_, _, err := remote.GetStream(ctx, key)
 	require.ErrorIs(t, err, daramjwee.ErrNotFound)
@@ -158,7 +159,7 @@ func TestStore_PendingRemotePayloadResumesAfterEntryFailureAndMissingLocalSegmen
 	base := objstore.NewInMemBucket()
 	bucket := &failFirstEntryUploadBucket{Bucket: base}
 	dataDir := t.TempDir()
-	store := New(bucket, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "pending-remote-recovery", &daramjwee.Metadata{CacheTag: "v1"})
@@ -172,9 +173,9 @@ func TestStore_PendingRemotePayloadResumesAfterEntryFailureAndMissingLocalSegmen
 	require.Len(t, segments, 1)
 	require.NoError(t, os.Remove(segments[0]))
 
-	reopened := New(base, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1))
+	reopened := New(base, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1))
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1))
+	remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	require.Eventually(t, func() bool {
 		stream, _, err := remote.GetStream(ctx, "pending-remote-recovery")
 		if err != nil {
@@ -209,11 +210,11 @@ func TestStore_LegacyPartialPackedPlanDoesNotAdoptUnprotectedBody(t *testing.T) 
 	require.NoError(t, os.WriteFile(filepath.Join(catalogDir, "snapshot.json"), legacy, 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(catalogDir, "snapshot.json.state"), []byte("clean\n"), 0o644))
 
-	store := New(base, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1<<20))
+	store := New(base, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1<<20))
 	disableAutoFlush(store)
 	require.ErrorIs(t, store.flushPending(ctx), errMissingLocalEntry)
 
-	remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1<<20))
+	remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
 	disableAutoFlush(remote)
 	_, _, err = remote.GetStream(ctx, "legacy-alpha")
 	require.ErrorIs(t, err, daramjwee.ErrNotFound)
@@ -249,13 +250,13 @@ func TestStore_MigratedMixedPackedPlanKeepsActiveIntent(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(catalogDir, "snapshot.json.state"), []byte("clean\n"), 0o644))
 
 	intentPath := joinPath("uploads", encodeKey(remotePath)+".json")
-	failed := New(bucket, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1<<20))
+	failed := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1<<20))
 	require.ErrorContains(t, failed.ValidateTier(0), "active intent upload failed")
 	require.Equal(t, "completed", failed.catalog.UploadPlans()[remotePath].Terminal)
 	exists, err := base.Exists(ctx, intentPath)
 	require.NoError(t, err)
 	require.False(t, exists)
-	compactor := New(base, log.NewNopLogger(), WithDir(t.TempDir()))
+	compactor := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	disableAutoFlush(compactor)
 	_, err = compactor.Compact(ctx, 0)
 	require.NoError(t, err)
@@ -263,7 +264,7 @@ func TestStore_MigratedMixedPackedPlanKeepsActiveIntent(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, exists, "payloads without a terminal GC receipt must fail closed")
 
-	store := New(bucket, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1<<20))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1<<20))
 	disableAutoFlush(store)
 	require.NoError(t, store.ValidateTier(0))
 	plan = store.catalog.UploadPlans()[remotePath]
@@ -284,7 +285,7 @@ func TestStore_PackedUploadPlanSurvivesEntryFailureAndMissingSegments(t *testing
 	base := objstore.NewInMemBucket()
 	bucket := &failSecondEntryUploadBucket{Bucket: base}
 	dataDir := t.TempDir()
-	store := New(bucket, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1<<20))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1<<20))
 	store.autoFlush = false
 	keyA, keyB := sameShardKeys("packed-plan")
 	values := map[string]string{keyA: "alpha", keyB: "bravo"}
@@ -300,7 +301,7 @@ func TestStore_PackedUploadPlanSurvivesEntryFailureAndMissingSegments(t *testing
 	require.NotEmpty(t, entries[keyA].PendingRemotePath)
 	require.Equal(t, entries[keyA].PendingRemotePath, entries[keyB].PendingRemotePath)
 	require.Positive(t, entries[keyA].PendingRemoteSize)
-	compactor := New(base, log.NewNopLogger(), WithDir(t.TempDir()))
+	compactor := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	_, err := compactor.Compact(ctx, 0)
 	require.NoError(t, err)
 	exists, err := base.Exists(ctx, entries[keyA].PendingRemotePath)
@@ -310,9 +311,9 @@ func TestStore_PackedUploadPlanSurvivesEntryFailureAndMissingSegments(t *testing
 		require.NoError(t, os.Remove(segmentPath))
 	}
 
-	reopened := New(base, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1<<20))
+	reopened := New(base, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1<<20))
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1<<20))
+	remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
 	for key, value := range values {
 		require.Eventually(t, func() bool {
 			stream, _, err := remote.GetStream(ctx, key)
@@ -336,7 +337,7 @@ func TestStore_PackedPlanReplansAfterMemberReplacement(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			base := objstore.NewInMemBucket()
-			store := New(&failFirstPackedBodyBucket{Bucket: base}, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1<<20))
+			store := New(&failFirstPackedBodyBucket{Bucket: base}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
 			store.autoFlush = false
 			keyA, keyB := sameShardKeys("packed-member-replacement-" + name)
 			keys := []string{keyA, keyB}
@@ -354,7 +355,7 @@ func TestStore_PackedPlanReplansAfterMemberReplacement(t *testing.T) {
 			require.NoError(t, store.flushPending(ctx))
 			assert.Empty(t, listObjectNames(t, base, joinPath(store.prefix, "uploads")))
 
-			remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1<<20))
+			remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
 			stream, _, err := remote.GetStream(ctx, keys[1])
 			require.NoError(t, err)
 			body, err := io.ReadAll(stream)
@@ -368,7 +369,7 @@ func TestStore_PackedPlanReplansAfterMemberReplacement(t *testing.T) {
 func TestStore_PackedPlanReplansAfterMemberSegmentLoss(t *testing.T) {
 	ctx := context.Background()
 	base := objstore.NewInMemBucket()
-	store := New(&failFirstPackedBodyBucket{Bucket: base}, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1<<20))
+	store := New(&failFirstPackedBodyBucket{Bucket: base}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
 	store.autoFlush = false
 	keyA, keyB := sameShardKeys("packed-member-segment-loss")
 	writePendingObject(t, store, keyA, "alpha")
@@ -391,7 +392,7 @@ func TestStore_PackedPlanReplansAfterMemberSegmentLoss(t *testing.T) {
 	writePendingObject(t, store, keyC, "charlie")
 	require.ErrorIs(t, store.flushPending(ctx), errMissingLocalEntry)
 
-	remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1<<20))
+	remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
 	for key, want := range map[string]string{keyB: "bravo", keyC: "charlie"} {
 		stream, _, err := remote.GetStream(ctx, key)
 		require.NoError(t, err)
@@ -406,7 +407,7 @@ func TestStore_PendingRemoteWithMissingSegmentDoesNotServeOlderRemote(t *testing
 	ctx := context.Background()
 	base := objstore.NewInMemBucket()
 	key := "pending-no-stale-fallback"
-	seed := New(base, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1))
+	seed := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	seed.autoFlush = false
 	writer, err := seed.BeginSet(ctx, key, &daramjwee.Metadata{CacheTag: "v1"})
 	require.NoError(t, err)
@@ -416,7 +417,7 @@ func TestStore_PendingRemoteWithMissingSegmentDoesNotServeOlderRemote(t *testing
 	require.NoError(t, seed.flushPending(ctx))
 
 	dataDir := t.TempDir()
-	store := New(&failFirstEntryUploadBucket{Bucket: base}, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1))
+	store := New(&failFirstEntryUploadBucket{Bucket: base}, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1))
 	store.autoFlush = false
 	writer, err = store.BeginSet(ctx, key, &daramjwee.Metadata{CacheTag: "v2"})
 	require.NoError(t, err)
@@ -438,8 +439,8 @@ func TestStore_TombstoneReplayCannotOverwriteLaterRemoteWrite(t *testing.T) {
 	ctx := context.Background()
 	base := objstore.NewInMemBucket()
 	dataDir := t.TempDir()
-	storeA := New(base, log.NewNopLogger(), WithDir(dataDir), WithPackThreshold(1))
-	storeB := New(base, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1))
+	storeA := New(base, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1))
+	storeB := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	storeA.autoFlush = false
 	storeB.autoFlush = false
 	key := "tombstone-cas-replay"
@@ -478,7 +479,7 @@ func TestStore_TombstoneReplayCannotOverwriteLaterRemoteWrite(t *testing.T) {
 	require.NoError(t, storeA.flushPending(ctx))
 	_, ok = storeA.catalog.Get(key)
 	require.False(t, ok)
-	remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(1))
+	remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	stream, _, err := remote.GetStream(ctx, key)
 	require.NoError(t, err)
 	body, err := io.ReadAll(stream)
@@ -490,18 +491,18 @@ func TestStore_TombstoneReplayCannotOverwriteLaterRemoteWrite(t *testing.T) {
 func TestStore_CachedLegacyFallbackObservesLaterTombstone(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	seed := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	seed := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	key := "cached-delete"
 	blobPath := seed.blobPath(key, seed.nextVersion())
 	require.NoError(t, bucket.Upload(ctx, blobPath, strings.NewReader("legacy")))
 	require.NoError(t, seed.publishManifest(ctx, key, blobPath, int64(len("legacy")), &daramjwee.Metadata{CacheTag: "v1"}))
 
-	reader := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()), WithCheckpointCache(1<<20), WithCheckpointTTL(time.Hour), WithManifestCache(1<<20), WithManifestTTL(time.Hour))
+	reader := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithCheckpointCache(1<<20), WithCheckpointTTL(time.Hour), WithManifestCache(1<<20), WithManifestTTL(time.Hour))
 	stream, _, err := reader.GetStream(ctx, key)
 	require.NoError(t, err)
 	require.NoError(t, stream.Close())
 
-	deleter := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	deleter := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	require.NoError(t, deleter.Delete(ctx, key))
 	_, _, err = reader.GetStream(ctx, key)
 	require.ErrorIs(t, err, daramjwee.ErrNotFound)
@@ -513,8 +514,8 @@ func TestStore_PublishedDeleteDoesNotOverrideLaterRemoteWrite(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
 	dataDir := t.TempDir()
-	storeA := New(bucket, log.NewNopLogger(), WithDir(dataDir))
-	storeB := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	storeA := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
+	storeB := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	storeA.autoFlush = false
 	storeB.autoFlush = false
 	key, otherKey := sameShardKeys("published-delete")
@@ -543,13 +544,13 @@ func TestStore_PublishedDeleteDoesNotOverrideLaterRemoteWrite(t *testing.T) {
 	writeAndFlush(storeB, key, "v2")
 	require.Equal(t, "v2", read(storeA, key))
 
-	remote := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	remote := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	require.Equal(t, "v2", read(remote, key))
 	writeAndFlush(storeA, otherKey, "other")
 	require.Equal(t, "v2", read(remote, key))
 
 	require.NoError(t, storeA.Close())
-	reopened := New(bucket, log.NewNopLogger(), WithDir(dataDir))
+	reopened := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	require.Equal(t, "v2", read(reopened, key))
 	_, err := reopened.Compact(ctx, 0)
@@ -561,8 +562,8 @@ func TestStore_DeleteCleanupRetryDoesNotRepublishTombstone(t *testing.T) {
 	ctx := context.Background()
 	base := objstore.NewInMemBucket()
 	bucket := &failFirstManifestDeleteBucket{Bucket: base}
-	storeA := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
-	storeB := New(base, log.NewNopLogger(), WithDir(t.TempDir()))
+	storeA := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	storeB := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	storeA.autoFlush = false
 	storeB.autoFlush = false
 	key := "delete-cleanup-retry"
@@ -576,7 +577,7 @@ func TestStore_DeleteCleanupRetryDoesNotRepublishTombstone(t *testing.T) {
 	require.NoError(t, storeB.flushPending(ctx))
 	require.NoError(t, storeA.flushPending(ctx))
 
-	remote := New(base, log.NewNopLogger(), WithDir(t.TempDir()))
+	remote := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	stream, _, err := remote.GetStream(ctx, key)
 	require.NoError(t, err)
 	defer stream.Close()
@@ -626,7 +627,7 @@ func (b *noConditionalUploadBucket) SupportedObjectUploadOptions() []objstore.Ob
 }
 
 func TestStore_RejectsBucketWithoutConditionalEntryUploads(t *testing.T) {
-	store := New(&noConditionalUploadBucket{Bucket: objstore.NewInMemBucket()}, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(&noConditionalUploadBucket{Bucket: objstore.NewInMemBucket()}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	_, err := store.BeginSet(context.Background(), "unsupported-cas", nil)
 	require.ErrorContains(t, err, "must support IfNotExists and IfMatch")
 }
@@ -648,7 +649,7 @@ func TestStore_InvalidBucketLeavesLegacyCatalogUntouched(t *testing.T) {
 			legacy := []byte(`{"key":{"pending_remote_path":"segments/legacy","length":7}}`)
 			require.NoError(t, os.WriteFile(snapshotPath, legacy, 0o644))
 
-			store := New(tc.bucket, log.NewNopLogger(), WithDir(dataDir))
+			store := New(tc.bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 			require.Error(t, store.ValidateTier(0))
 			got, err := os.ReadFile(snapshotPath)
 			require.NoError(t, err)
@@ -715,7 +716,7 @@ func (b *failSecondEntryUploadBucket) Upload(ctx context.Context, name string, r
 func TestStore_FlushUploadsSealedLocalSegmentAsRemoteSegmentObject(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "flush-key", &daramjwee.Metadata{CacheTag: "v1"})
@@ -739,7 +740,7 @@ func TestStore_FlushUploadsSealedLocalSegmentAsRemoteSegmentObject(t *testing.T)
 func TestStore_FlushPacksMultipleKeysIntoSingleRemoteSegment(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 	keyA, keyB := sameShardKeys("packed-key")
 
@@ -774,7 +775,7 @@ func TestStore_FlushPacksMultipleKeysIntoSingleRemoteSegment(t *testing.T) {
 	assert.Equal(t, int64(0), checkpoint.Entries[keyA].Offset)
 	assert.Equal(t, int64(len(bodies[keyA])), checkpoint.Entries[keyB].Offset)
 
-	remoteOnly := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	remoteOnly := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	for key, wantBody := range bodies {
 		stream, metadata, err := remoteOnly.GetStream(ctx, key)
 		require.NoError(t, err)
@@ -789,7 +790,7 @@ func TestStore_FlushPacksMultipleKeysIntoSingleRemoteSegment(t *testing.T) {
 func TestStore_FlushWritesShardScopedCheckpointWithoutKeyManifests(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
 	for _, key := range []string{"checkpoint-a", "checkpoint-b"} {
@@ -820,7 +821,7 @@ func TestStore_FlushFailureKeepsShardPendingForRetry(t *testing.T) {
 			"segments/": 1,
 		},
 	}
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "retry-key", &daramjwee.Metadata{CacheTag: "v1"})
@@ -846,7 +847,7 @@ func TestStore_AutomaticFlushBacksOffAndResetsAfterSuccess(t *testing.T) {
 			"segments/": 8,
 		},
 	}
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	scheduler := &manualFlushScheduler{}
 	store.scheduleFlushAfter = scheduler.after
 
@@ -885,7 +886,7 @@ func TestStore_AutomaticFlushKeepsOneRetryWhenNewShardIsQueued(t *testing.T) {
 			"segments/": 1,
 		},
 	}
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	scheduler := &manualFlushScheduler{}
 	store.scheduleFlushAfter = scheduler.after
 
@@ -919,7 +920,7 @@ func TestStore_AutomaticFlushStopsAfterClose(t *testing.T) {
 			"segments/": 2,
 		},
 	}
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	scheduler := &manualFlushScheduler{}
 	store.scheduleFlushAfter = scheduler.after
 
@@ -942,7 +943,7 @@ func TestStore_CloseWaitsForAutomaticFlush(t *testing.T) {
 			"segments/": 2,
 		},
 	}
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	scheduler := &manualFlushScheduler{}
 	store.scheduleFlushAfter = scheduler.after
 	autoFlushChecked := make(chan struct{})
@@ -1000,7 +1001,7 @@ func TestStore_CloseWaitsForAutomaticFlush(t *testing.T) {
 func TestStore_DeleteRepublishesCheckpointWithoutDeletedKey(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 	keyA, keyB := sameShardKeys("delete-checkpoint")
 
@@ -1031,7 +1032,7 @@ func TestStore_FlushReclaimsLocalSegmentAfterRemoteCommit(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(dataDir))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "reclaim-after-flush", &daramjwee.Metadata{CacheTag: "v1"})
@@ -1063,7 +1064,7 @@ func TestStore_FlushDefersLocalSegmentReclaimUntilReaderCloses(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(dataDir))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "reclaim-after-reader-close", &daramjwee.Metadata{CacheTag: "v1"})

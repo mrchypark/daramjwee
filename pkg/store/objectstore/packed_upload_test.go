@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
@@ -158,7 +159,7 @@ func TestStorePackedFlushPinsSourcesUntilUploadReaderCloses(t *testing.T) {
 			baseBucket := objstore.NewInMemBucket()
 			bucket := newBlockingPackedUploadBucket(baseBucket)
 			t.Cleanup(bucket.releaseUpload)
-			store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()))
+			store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 			store.autoFlush = false
 			keyA, keyB := sameShardKeys("pin-packed-source-" + tc.name)
 			writePendingObject(t, store, keyA, "original payload")
@@ -198,7 +199,7 @@ func TestStorePackedFlushPinsSourcesUntilUploadReaderCloses(t *testing.T) {
 }
 
 func TestStorePinPackedSegmentsReleasesEarlierPinsOnFailure(t *testing.T) {
-	store := New(objstore.NewInMemBucket(), log.NewNopLogger(), WithDir(t.TempDir()))
+	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 	existingPath := filepath.Join(t.TempDir(), "existing.seg")
 	require.NoError(t, os.WriteFile(existingPath, []byte("body"), 0o600))

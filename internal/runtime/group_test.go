@@ -5,12 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 )
 
 func TestGroup_RemoveCache_AdjustsNextIndex(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", Config{Weight: 1, QueueLimit: 4}))
 	require.NoError(t, rt.Register("cache-b", Config{Weight: 1, QueueLimit: 4}))
@@ -31,7 +32,7 @@ func TestGroup_RemoveCache_AdjustsNextIndex(t *testing.T) {
 }
 
 func TestGroup_Register_DuplicateCacheName(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", Config{Weight: 1, QueueLimit: 4}))
 	err := rt.Register("cache-a", Config{Weight: 1, QueueLimit: 4})
@@ -40,7 +41,7 @@ func TestGroup_Register_DuplicateCacheName(t *testing.T) {
 }
 
 func TestGroup_Register_EmptyCacheName(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	err := rt.Register("", Config{Weight: 1, QueueLimit: 4})
 	require.Error(t, err)
@@ -48,7 +49,7 @@ func TestGroup_Register_EmptyCacheName(t *testing.T) {
 }
 
 func TestGroup_Register_AfterShutdown(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", Config{Weight: 1, QueueLimit: 4}))
 	require.NoError(t, rt.Shutdown(time.Second))
@@ -59,7 +60,7 @@ func TestGroup_Register_AfterShutdown(t *testing.T) {
 }
 
 func TestGroup_Submit(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", Config{Weight: 1, QueueLimit: 4}))
 
@@ -80,7 +81,7 @@ func TestGroup_Submit(t *testing.T) {
 }
 
 func TestGroup_Submit_DiscardOnReject(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", Config{Weight: 1, QueueLimit: 4}))
 	require.NoError(t, rt.CloseCache("cache-a", time.Second))
@@ -102,7 +103,7 @@ func TestGroup_Submit_DiscardOnReject(t *testing.T) {
 }
 
 func TestGroup_CloseCache_DiscardsQueuedJobs(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", Config{Weight: 1, QueueLimit: 4}))
 
@@ -138,7 +139,7 @@ func TestGroup_CloseCache_DiscardsQueuedJobs(t *testing.T) {
 }
 
 func TestGroup_Shutdown_DiscardsAllJobs(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", Config{Weight: 1, QueueLimit: 4}))
 
@@ -189,7 +190,7 @@ func TestGroup_NilReceiver(t *testing.T) {
 }
 
 func TestGroup_AdaptiveWeight(t *testing.T) {
-	rt := NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 	group := rt.(*Group)
 
 	base := &groupCacheState{weight: 2, queueLimit: 8}

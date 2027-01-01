@@ -2,17 +2,15 @@ package worker
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 )
 
 // AllStrategy creates a new goroutine for every submitted job.
 // It implements the Strategy interface.
 type AllStrategy struct {
-	logger       log.Logger
+	logger       *slog.Logger
 	timeout      time.Duration
 	jobs         chan Job
 	wg           sync.WaitGroup
@@ -23,7 +21,10 @@ type AllStrategy struct {
 }
 
 // NewAllStrategy creates a new AllStrategy with the specified logger and job timeout.
-func NewAllStrategy(logger log.Logger, timeout time.Duration) *AllStrategy {
+func NewAllStrategy(logger *slog.Logger, timeout time.Duration) *AllStrategy {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	s := &AllStrategy{
 		logger:  logger,
 		timeout: timeout,
@@ -56,7 +57,7 @@ func (s *AllStrategy) Submit(job Job) bool {
 	defer s.submitMu.Unlock()
 
 	if s.isShutdown {
-		_ = level.Warn(s.logger).Log("msg", "worker is shutdown, dropping job")
+		s.logger.Warn("worker is shutdown, dropping job")
 		return false
 	}
 
@@ -89,7 +90,7 @@ func (s *AllStrategy) Shutdown(timeout time.Duration) error {
 	case <-doneCh:
 		return nil
 	case <-timer.C:
-		_ = level.Error(s.logger).Log("msg", "AllStrategy shutdown timed out", "timeout", timeout)
+		s.logger.Error("AllStrategy shutdown timed out", "timeout", timeout)
 		return ErrShutdownTimeout
 	}
 }

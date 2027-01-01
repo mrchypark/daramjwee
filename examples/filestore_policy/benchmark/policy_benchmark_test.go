@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/policy"
@@ -45,7 +45,7 @@ func benchmarkFileStorePolicy(b *testing.B, policyName string, pol daramjwee.Evi
 	defer os.RemoveAll(tempDir)
 
 	// Create logger (silent for benchmarks)
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Create FileStore with policy
 	var store *filestore.FileStore
@@ -125,7 +125,7 @@ func benchmarkMixedWorkload(b *testing.B, policyName string, pol daramjwee.Evict
 	defer os.RemoveAll(tempDir)
 
 	// Create logger (silent for benchmarks)
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Create FileStore with policy
 	store, err := filestore.New(

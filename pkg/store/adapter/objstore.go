@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/goccy/go-json"
 	"github.com/thanos-io/objstore"
 
@@ -16,9 +15,9 @@ import (
 )
 
 // NewObjstoreAdapter is a deprecated compatibility shim for pkg/store/objectstore.New.
-func NewObjstoreAdapter(bucket objstore.Bucket, logger log.Logger, opts ...objectstore.Option) daramjwee.Store {
+func NewObjstoreAdapter(bucket objstore.Bucket, logger *slog.Logger, opts ...objectstore.Option) daramjwee.Store {
 	if logger == nil {
-		logger = log.NewNopLogger()
+		logger = slog.New(slog.DiscardHandler)
 	}
 	return &objstoreAdapter{
 		modern: objectstore.New(bucket, logger, opts...),
@@ -30,7 +29,7 @@ func NewObjstoreAdapter(bucket objstore.Bucket, logger log.Logger, opts ...objec
 type objstoreAdapter struct {
 	modern *objectstore.Store
 	bucket objstore.Bucket
-	logger log.Logger
+	logger *slog.Logger
 }
 
 func (a *objstoreAdapter) Close() error { return a.modern.Close() }
@@ -57,7 +56,7 @@ func (a *objstoreAdapter) GetStream(ctx context.Context, key string) (io.ReadClo
 		if a.bucket.IsObjNotFoundErr(err) {
 			return nil, nil, daramjwee.ErrNotFound
 		}
-		_ = level.Warn(a.logger).Log("msg", "failed to get legacy objstore data", "key", key, "err", err)
+		a.logger.Warn("failed to get legacy objstore data", "key", key, "err", err)
 		return nil, nil, fmt.Errorf("failed to get legacy object for key %q: %w", key, err)
 	}
 	return reader, meta, nil
@@ -116,7 +115,7 @@ func (a *objstoreAdapter) legacyStat(ctx context.Context, key string) (*daramjwe
 	}
 	defer func() {
 		if closeErr := reader.Close(); closeErr != nil {
-			_ = level.Warn(a.logger).Log("msg", "failed to close legacy metadata reader", "key", key, "err", closeErr)
+			a.logger.Warn("failed to close legacy metadata reader", "key", key, "err", closeErr)
 		}
 	}()
 

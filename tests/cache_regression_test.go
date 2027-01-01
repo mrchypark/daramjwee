@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -173,7 +174,7 @@ func TestScheduleRefresh_DoesNotPublishWhenSourceCloseFails(t *testing.T) {
 
 func TestScheduleRefresh_WithoutColdStoreDoesNotPanicWorker(t *testing.T) {
 	logBuf := &lockedBuffer{}
-	logger := log.NewLogfmtLogger(logBuf)
+	logger := slog.New(slog.NewTextHandler(logBuf, nil))
 	hot := newMockStore()
 	hot.setData("stale-key", "old-value", &daramjwee.Metadata{
 		CacheTag: "v0",

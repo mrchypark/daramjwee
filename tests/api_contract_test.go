@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
@@ -89,7 +90,7 @@ func TestCache_ObjectStoreTierZeroPublishesOnClose(t *testing.T) {
 
 	store := objectstore.New(
 		objstore.NewInMemBucket(),
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(dataDir),
 	)
 
@@ -129,7 +130,7 @@ func TestCache_ObjectStoreTierZeroSinkIgnoresOpTimeoutAfterBeginSetReturns(t *te
 
 	store := objectstore.New(
 		objstore.NewInMemBucket(),
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(dataDir),
 	)
 

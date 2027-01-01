@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/policy"
@@ -23,7 +23,7 @@ func TestFileStoreWithLRUPolicy(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	store, err := filestore.New(
 		tempDir,
 		logger,
@@ -115,7 +115,7 @@ func TestFileStoreWithS3FIFOPolicy(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	store, err := filestore.New(
 		tempDir,
 		logger,
@@ -177,7 +177,7 @@ func TestFileStoreWithSIEVEPolicy(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	store, err := filestore.New(
 		tempDir,
 		logger,
@@ -250,7 +250,7 @@ func TestFileStoreWithoutEvictionPolicy(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	store, err := filestore.New(tempDir, logger) // No capacity or policy
 	if err != nil {
 		t.Fatalf("Failed to create file store: %v", err)

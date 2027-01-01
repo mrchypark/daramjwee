@@ -17,7 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
 
@@ -272,7 +273,7 @@ func newCache(t *testing.T, opts ...daramjwee.Option) daramjwee.Cache {
 	opts = append([]daramjwee.Option{
 		daramjwee.WithOpTimeout(5 * time.Second),
 	}, opts...)
-	cache, err := daramjwee.New(log.NewNopLogger(), opts...)
+	cache, err := daramjwee.New(slog.New(slog.DiscardHandler), opts...)
 	require.NoError(t, err)
 	t.Cleanup(cache.Close)
 	return cache
@@ -558,7 +559,7 @@ func TestE2E_MultiTierRestartPromotion(t *testing.T) {
 	o.set("tiered", "tiered-value", "tiered-v1")
 
 	dir := t.TempDir()
-	fileTier, err := filestore.New(dir, log.NewNopLogger())
+	fileTier, err := filestore.New(dir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	cache1 := newCache(t,
@@ -584,7 +585,7 @@ func TestE2E_MultiTierRestartPromotion(t *testing.T) {
 	// Restart: fresh top tier, same file tier. The value must come from the
 	// file tier without touching the origin, and promote back to the top.
 	cache1.Close()
-	fileTier2, err := filestore.New(dir, log.NewNopLogger())
+	fileTier2, err := filestore.New(dir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	cache2 := newCache(t,
 		daramjwee.WithTiers(memstore.New(0, nil), fileTier2),
@@ -605,13 +606,13 @@ func TestE2E_FileObjectstoreChain(t *testing.T) {
 	bucket := objstore.NewInMemBucket()
 	store := objectstore.New(
 		bucket,
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(objDir),
 	)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	fileDir := t.TempDir()
-	fileTier, err := filestore.New(fileDir, log.NewNopLogger())
+	fileTier, err := filestore.New(fileDir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	cache1 := newCache(t,
@@ -629,7 +630,7 @@ func TestE2E_FileObjectstoreChain(t *testing.T) {
 	// the async objectstore flush must have completed before it can serve.
 	store2 := objectstore.New(
 		bucket,
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(t.TempDir()),
 	)
 	t.Cleanup(func() { require.NoError(t, store2.Close()) })
@@ -659,7 +660,7 @@ func TestE2E_CacheGroupSharedRuntime(t *testing.T) {
 	o.set("users-key", "users-value", "u1")
 	o.set("posts-key", "posts-value", "p1")
 
-	group, err := daramjwee.NewGroup(log.NewNopLogger(),
+	group, err := daramjwee.NewGroup(slog.New(slog.DiscardHandler),
 		daramjwee.WithGroupWorkers(2),
 		daramjwee.WithGroupWorkerQueueDefault(8),
 	)

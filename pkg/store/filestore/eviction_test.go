@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/mrchypark/daramjwee"
@@ -203,11 +204,11 @@ func TestFileStore_ReopenedZeroGenerationSnapshots(t *testing.T) {
 	dir := t.TempDir()
 	key := "reopened-snapshot"
 
-	first, err := New(dir, log.NewNopLogger(), WithEviction(policy.NewLRU()))
+	first, err := New(dir, slog.New(slog.DiscardHandler), WithEviction(policy.NewLRU()))
 	require.NoError(t, err)
 	seedEvictionValue(t, first, key, "old-tag", "old")
 
-	loaded, err := New(dir, log.NewNopLogger(), WithEviction(policy.NewLRU()))
+	loaded, err := New(dir, slog.New(slog.DiscardHandler), WithEviction(policy.NewLRU()))
 	require.NoError(t, err)
 	zero := residentSnapshot(t, loaded, key)
 	require.Zero(t, zero.generation)
@@ -216,7 +217,7 @@ func TestFileStore_ReopenedZeroGenerationSnapshots(t *testing.T) {
 	require.ErrorIs(t, err, daramjwee.ErrNotFound)
 
 	seedEvictionValue(t, loaded, key, "old-tag", "old")
-	reopened, err := New(dir, log.NewNopLogger(), WithEviction(policy.NewLRU()))
+	reopened, err := New(dir, slog.New(slog.DiscardHandler), WithEviction(policy.NewLRU()))
 	require.NoError(t, err)
 	zero = residentSnapshot(t, reopened, key)
 	require.Zero(t, zero.generation)

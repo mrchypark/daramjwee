@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,7 @@ func (b *countingManifestBucket) manifestCalls() int {
 func TestStore_ManifestCacheAvoidsRepeatedManifestFetch(t *testing.T) {
 	ctx := context.Background()
 	bucket := &countingManifestBucket{Bucket: objstore.NewInMemBucket()}
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithManifestCache(1<<20),
 		WithManifestTTL(time.Minute),
@@ -83,7 +84,7 @@ func TestStore_ManifestCacheAvoidsRepeatedManifestFetch(t *testing.T) {
 func TestStore_ManifestCacheReloadsAfterTTL(t *testing.T) {
 	ctx := context.Background()
 	bucket := &countingManifestBucket{Bucket: objstore.NewInMemBucket()}
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithManifestCache(1<<20),
 		WithManifestTTL(time.Second),

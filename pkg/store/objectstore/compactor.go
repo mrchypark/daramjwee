@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-kit/log/level"
 	"github.com/goccy/go-json"
 	"github.com/thanos-io/objstore"
 )
@@ -59,7 +58,7 @@ func (s *Store) Compact(ctx context.Context, olderThan time.Duration) (SweepStat
 		return stats, err
 	}
 
-	_ = level.Debug(s.logger).Log("msg", "objectstore compaction complete", "scanned", stats.Scanned, "reachable", stats.Reachable, "deleted", stats.Deleted, "failed", stats.Failed)
+	s.logger.Debug("objectstore compaction complete", "scanned", stats.Scanned, "reachable", stats.Reachable, "deleted", stats.Deleted, "failed", stats.Failed)
 	return stats, nil
 }
 
@@ -243,7 +242,7 @@ func (s *Store) collectUploadIntentPaths(ctx context.Context, reachable map[stri
 			if err := s.bucket.Delete(ctx, name); ignoreNotFound(err, s.bucket) == nil {
 				return nil
 			} else {
-				_ = level.Warn(s.logger).Log("msg", "failed to clear terminal upload intent", "path", name, "err", err)
+				s.logger.Warn("failed to clear terminal upload intent", "path", name, "err", err)
 			}
 		}
 		reachable[intent.RemotePath] = struct{}{}
@@ -318,14 +317,14 @@ func (s *Store) reclaimRemoteObjects(ctx context.Context, candidates []string, r
 		if err := s.bucket.Delete(ctx, name); err != nil {
 			if ignoreNotFound(err, s.bucket) != nil {
 				stats.Failed++
-				_ = level.Warn(s.logger).Log("msg", "failed to reclaim remote object", "path", name, "err", err)
+				s.logger.Warn("failed to reclaim remote object", "path", name, "err", err)
 			}
 			continue
 		}
 		stats.Deleted++
 		if err := s.bucket.Delete(ctx, receipt); ignoreNotFound(err, s.bucket) != nil {
 			stats.Failed++
-			_ = level.Warn(s.logger).Log("msg", "failed to clear GC receipt", "path", receipt, "err", err)
+			s.logger.Warn("failed to clear GC receipt", "path", receipt, "err", err)
 		}
 	}
 }
@@ -348,7 +347,7 @@ func (s *Store) pruneStaleCheckpoints(ctx context.Context, cutoff time.Time, imm
 		if err := s.bucket.Delete(ctx, name); err != nil {
 			if ignoreNotFound(err, s.bucket) != nil {
 				stats.Failed++
-				_ = level.Warn(s.logger).Log("msg", "failed to prune stale checkpoint", "path", name, "err", err)
+				s.logger.Warn("failed to prune stale checkpoint", "path", name, "err", err)
 			}
 			return nil
 		}

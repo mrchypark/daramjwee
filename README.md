@@ -99,13 +99,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
 )
@@ -149,11 +148,10 @@ func (f *originFetcher) Fetch(ctx context.Context, oldMetadata *daramjwee.Metada
 }
 
 func main() {
-	logger := log.NewLogfmtLogger(os.Stderr)
-	logger = level.NewFilter(logger, level.AllowDebug())
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	// 2. Create the tier 0 store.
-	tier0Store, err := filestore.New("./daramjwee-cache", log.With(logger, "tier", "0"))
+	tier0Store, err := filestore.New("./daramjwee-cache", logger.With("tier", "0"))
 	if err != nil {
 		panic(err)
 	}
@@ -327,7 +325,7 @@ The most important design point is that `objectstore.WithDir(...)` is **not** a 
 Typical ordered-tier layout:
 
 ```go
-tier0, err := filestore.New("/var/lib/daramjwee/tier0", log.With(logger, "tier", "0"))
+tier0, err := filestore.New("/var/lib/daramjwee/tier0", logger.With("tier", "0"))
 if err != nil {
     return err
 }
@@ -338,7 +336,7 @@ cache, err := daramjwee.New(
         tier0,
         objectstore.New(
             bucket,
-            log.With(logger, "tier", "1"),
+            logger.With("tier", "1"),
             objectstore.WithDir("/var/lib/daramjwee/objectstore"),
             objectstore.WithPrefix("prod/api-cache"),
             objectstore.WithPackThreshold(1<<20), // 1 MiB

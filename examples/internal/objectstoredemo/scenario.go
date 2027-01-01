@@ -12,7 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	objstore "github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
@@ -67,7 +68,7 @@ func (f simpleFetcher) Fetch(ctx context.Context, oldMetadata *daramjwee.Metadat
 
 // RunOrderedTierScenario runs the same ordered FileStore -> objectstore flow used
 // by the existing examples, but lets callers supply the backing object bucket.
-func RunOrderedTierScenario(ctx context.Context, logger log.Logger, bucket objstore.Bucket, prefix string, remoteLabel string) (ScenarioSummary, error) {
+func RunOrderedTierScenario(ctx context.Context, logger *slog.Logger, bucket objstore.Bucket, prefix string, remoteLabel string) (ScenarioSummary, error) {
 	summary := ScenarioSummary{
 		RemoteLabel: remoteLabel,
 		Prefix:      prefix,
@@ -82,7 +83,7 @@ func RunOrderedTierScenario(ctx context.Context, logger log.Logger, bucket objst
 
 	tier1Store := remotestore.New(
 		bucket,
-		log.With(logger, "tier", "1"),
+		logger.With("tier", "1"),
 		remotestore.WithDir(summary.Tier1Workspace),
 		remotestore.WithPrefix(prefix),
 		remotestore.WithPackThreshold(1<<20),
@@ -99,7 +100,7 @@ func RunOrderedTierScenario(ctx context.Context, logger log.Logger, bucket objst
 	defer os.RemoveAll(hotStoreDir)
 	summary.Tier0Dir = hotStoreDir
 
-	hotStore, err := filestore.New(hotStoreDir, log.With(logger, "tier", "0"))
+	hotStore, err := filestore.New(hotStoreDir, logger.With("tier", "0"))
 	if err != nil {
 		return summary, fmt.Errorf("create tier-0 filestore: %w", err)
 	}
@@ -122,10 +123,10 @@ func RunOrderedTierScenario(ctx context.Context, logger log.Logger, bucket objst
 	originData := []byte("Hello from Origin!")
 	fetcher := simpleFetcher{data: originData}
 
-	_ = logger.Log("level", "info", "msg", "Tier 1 objectstore initialized", "remote", remoteLabel, "prefix", prefix, "data_dir", summary.Tier1Workspace)
-	_ = logger.Log("level", "info", "msg", "Tier 0 filestore initialized", "path", hotStoreDir)
+	logger.Info("Tier 1 objectstore initialized", "remote", remoteLabel, "prefix", prefix, "data_dir", summary.Tier1Workspace)
+	logger.Info("Tier 0 filestore initialized", "path", hotStoreDir)
 
-	_ = logger.Log("level", "info", "msg", "Scenario 1: miss in both tiers, expect origin fetch")
+	logger.Info("Scenario 1: miss in both tiers, expect origin fetch")
 	if err := getAndCompare(ctx, cache, cacheKey, fetcher, originData); err != nil {
 		return summary, err
 	}
@@ -133,12 +134,12 @@ func RunOrderedTierScenario(ctx context.Context, logger log.Logger, bucket objst
 		return summary, err
 	}
 
-	_ = logger.Log("level", "info", "msg", "Scenario 2: tier-0 hit")
+	logger.Info("Scenario 2: tier-0 hit")
 	if err := getAndCompare(ctx, cache, cacheKey, fetcher, originData); err != nil {
 		return summary, err
 	}
 
-	_ = logger.Log("level", "info", "msg", "Scenario 3: wipe tier 0 and expect lower-tier promotion", "path", hotStoreDir)
+	logger.Info("Scenario 3: wipe tier 0 and expect lower-tier promotion", "path", hotStoreDir)
 	cache.Close()
 	cache = nil
 
@@ -149,7 +150,7 @@ func RunOrderedTierScenario(ctx context.Context, logger log.Logger, bucket objst
 		return summary, err
 	}
 
-	hotStore, err = filestore.New(hotStoreDir, log.With(logger, "tier", "0"))
+	hotStore, err = filestore.New(hotStoreDir, logger.With("tier", "0"))
 	if err != nil {
 		return summary, fmt.Errorf("recreate tier-0 filestore: %w", err)
 	}
@@ -173,9 +174,8 @@ func RunOrderedTierScenario(ctx context.Context, logger log.Logger, bucket objst
 		return summary, err
 	}
 
-	_ = logger.Log(
-		"level", "info",
-		"msg", "All ordered-tier scenarios completed successfully",
+	logger.Info(
+		"All ordered-tier scenarios completed successfully",
 		"remote", remoteLabel,
 		"prefix", prefix,
 		"after_first_get_local_files", summary.AfterFirstGet.LocalFiles,

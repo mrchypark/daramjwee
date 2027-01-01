@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 )
 
 func TestWorkerManager_ConcurrentSubmitAndShutdownStress(t *testing.T) {
 	for iter := 0; iter < 5; iter++ {
-		manager, err := NewManager("pool", log.NewNopLogger(), 2, 2, 2*time.Second)
+		manager, err := NewManager("pool", slog.New(slog.DiscardHandler), 2, 2, 2*time.Second)
 		require.NoError(t, err)
 
 		var accepted atomic.Int64

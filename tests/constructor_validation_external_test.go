@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/thanos-io/objstore"
@@ -31,7 +32,7 @@ func TestNew_RejectsTypedNilTier(t *testing.T) {
 }
 
 func TestNew_RejectsCopyAndTruncateFilestoreAsTierZero(t *testing.T) {
-	tier, err := filestore.New(t.TempDir(), log.NewNopLogger(), filestore.WithCopyWrite())
+	tier, err := filestore.New(t.TempDir(), slog.New(slog.DiscardHandler), filestore.WithCopyWrite())
 	require.NoError(t, err)
 
 	cache, err := daramjwee.New(nil, daramjwee.WithTiers(tier))
@@ -47,7 +48,7 @@ func TestNew_RejectsObjectstoreTierWithInitializationFailure(t *testing.T) {
 
 	tier := objectstore.New(
 		objstore.NewInMemBucket(),
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(file.Name()),
 	)
 

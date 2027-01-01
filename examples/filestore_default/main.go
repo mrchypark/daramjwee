@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
@@ -55,15 +55,15 @@ func main() {
 
 	baseDir, err := os.MkdirTemp("", "daramjwee-filestore-example-")
 	if err != nil {
-		log.NewLogfmtLogger(log.NewSyncWriter(os.Stderr)).Log("msg", "Failed to create temp dir", "err", err)
+		slog.New(slog.NewTextHandler(os.Stderr, nil)).Error("Failed to create temp dir", "err", err)
 		os.Exit(1)
 	}
 	defer os.RemoveAll(baseDir)
 
-	logger := log.NewLogfmtLogger(log.NewSyncWriter(os.Stderr))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	fileStore, err := filestore.New(baseDir, logger)
 	if err != nil {
-		logger.Log("msg", "Failed to create filestore", "err", err)
+		logger.Info("Failed to create filestore", "err", err)
 		os.Exit(1)
 	}
 
@@ -74,7 +74,7 @@ func main() {
 		daramjwee.WithCloseTimeout(5*time.Second),
 	)
 	if err != nil {
-		logger.Log("msg", "Failed to create cache", "err", err)
+		logger.Info("Failed to create cache", "err", err)
 		os.Exit(1)
 	}
 	defer cache.Close()
@@ -83,7 +83,7 @@ func main() {
 	fetcher := &SimpleFetcher{data: "Hello from FileStore!"}
 	reader, err := cache.Get(ctx, "file-key", daramjwee.GetRequest{}, fetcher)
 	if err != nil {
-		logger.Log("msg", "Failed to get key", "err", err)
+		logger.Info("Failed to get key", "err", err)
 		os.Exit(1)
 	}
 	body, _ := io.ReadAll(reader)
@@ -93,7 +93,7 @@ func main() {
 	fmt.Println("--- Second Get (Cache Hit) ---")
 	reader, err = cache.Get(ctx, "file-key", daramjwee.GetRequest{}, fetcher)
 	if err != nil {
-		logger.Log("msg", "Failed to get key", "err", err)
+		logger.Info("Failed to get key", "err", err)
 		os.Exit(1)
 	}
 	body, _ = io.ReadAll(reader)
@@ -103,12 +103,12 @@ func main() {
 	fmt.Println("--- Set New Value ---")
 	writer, err := cache.Set(ctx, "file-key", &daramjwee.Metadata{CacheTag: "v2"})
 	if err != nil {
-		logger.Log("msg", "Failed to set key", "err", err)
+		logger.Info("Failed to set key", "err", err)
 		os.Exit(1)
 	}
 	_, err = writer.Write([]byte("Updated data in FileStore"))
 	if err != nil {
-		logger.Log("msg", "Failed to write data", "err", err)
+		logger.Info("Failed to write data", "err", err)
 		os.Exit(1)
 	}
 	writer.Close()
@@ -117,7 +117,7 @@ func main() {
 	fmt.Println("--- Third Get (Cache Hit) ---")
 	reader, err = cache.Get(ctx, "file-key", daramjwee.GetRequest{}, fetcher)
 	if err != nil {
-		logger.Log("msg", "Failed to get key", "err", err)
+		logger.Info("Failed to get key", "err", err)
 		os.Exit(1)
 	}
 	body, _ = io.ReadAll(reader)
@@ -127,7 +127,7 @@ func main() {
 	fmt.Println("--- Delete Key ---")
 	err = cache.Delete(ctx, "file-key")
 	if err != nil {
-		logger.Log("msg", "Failed to delete key", "err", err)
+		logger.Info("Failed to delete key", "err", err)
 		os.Exit(1)
 	}
 	fmt.Println("Delete complete.")
@@ -135,7 +135,7 @@ func main() {
 	fmt.Println("--- Fourth Get (Cache Miss) ---")
 	reader, err = cache.Get(ctx, "file-key", daramjwee.GetRequest{}, fetcher)
 	if err != nil {
-		logger.Log("msg", "Failed to get key", "err", err)
+		logger.Info("Failed to get key", "err", err)
 		os.Exit(1)
 	}
 	body, _ = io.ReadAll(reader)

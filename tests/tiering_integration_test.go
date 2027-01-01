@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
@@ -76,7 +77,7 @@ func TestCache_LowerTierHitSynchronouslyFillsTopAndAsyncBackfillsIntermediate(t 
 func TestCache_MissingOwnedObjectstoreBodyStopsStaleLowerTier(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	seed := objectstorepkg.New(bucket, log.NewNopLogger(), objectstorepkg.WithDir(t.TempDir()), objectstorepkg.WithPackThreshold(1))
+	seed := objectstorepkg.New(bucket, slog.New(slog.DiscardHandler), objectstorepkg.WithDir(t.TempDir()), objectstorepkg.WithPackThreshold(1))
 	writer, err := seed.BeginSet(ctx, "owned-body", &daramjwee.Metadata{CacheTag: "v2", CachedAt: time.Now()})
 	require.NoError(t, err)
 	_, err = io.WriteString(writer, "v2")
@@ -92,7 +93,7 @@ func TestCache_MissingOwnedObjectstoreBodyStopsStaleLowerTier(t *testing.T) {
 	require.Len(t, blobs, 1)
 	require.NoError(t, bucket.Delete(ctx, blobs[0]))
 
-	top := objectstorepkg.New(bucket, log.NewNopLogger(), objectstorepkg.WithDir(t.TempDir()), objectstorepkg.WithPackThreshold(1))
+	top := objectstorepkg.New(bucket, slog.New(slog.DiscardHandler), objectstorepkg.WithDir(t.TempDir()), objectstorepkg.WithPackThreshold(1))
 	lower := newMockStore()
 	lower.setData("owned-body", "v1", &daramjwee.Metadata{CacheTag: "v1", CachedAt: time.Now()})
 	cache, err := daramjwee.New(nil, daramjwee.WithTiers(top, lower), daramjwee.WithFreshness(time.Hour, time.Hour))
@@ -107,7 +108,7 @@ func TestCache_LocalRemoteOwnershipStopsStaleLowerTierOnPointerFailure(t *testin
 	ctx := context.Background()
 	bucket := &failingRemoteEntryGetBucket{Bucket: objstore.NewInMemBucket()}
 	dataDir := t.TempDir()
-	top := objectstorepkg.New(bucket, log.NewNopLogger(), objectstorepkg.WithDir(dataDir), objectstorepkg.WithPackThreshold(1))
+	top := objectstorepkg.New(bucket, slog.New(slog.DiscardHandler), objectstorepkg.WithDir(dataDir), objectstorepkg.WithPackThreshold(1))
 	writer, err := top.BeginSet(ctx, "owned-pointer", &daramjwee.Metadata{CacheTag: "v2", CachedAt: time.Now()})
 	require.NoError(t, err)
 	_, err = io.WriteString(writer, "v2")
@@ -116,7 +117,7 @@ func TestCache_LocalRemoteOwnershipStopsStaleLowerTierOnPointerFailure(t *testin
 	require.NoError(t, top.Close())
 
 	bucket.fail.Store(true)
-	top = objectstorepkg.New(bucket, log.NewNopLogger(), objectstorepkg.WithDir(dataDir), objectstorepkg.WithPackThreshold(1))
+	top = objectstorepkg.New(bucket, slog.New(slog.DiscardHandler), objectstorepkg.WithDir(dataDir), objectstorepkg.WithPackThreshold(1))
 	lowerBase := newMockStore()
 	lowerBase.setData("owned-pointer", "v1", &daramjwee.Metadata{CacheTag: "v1", CachedAt: time.Now()})
 	lower := &countingReadStore{Store: lowerBase}
@@ -837,7 +838,7 @@ func TestCache_SingleTierStaleNotModifiedLeavesNonStagingEntryStale(t *testing.T
 		cacheID:     cacheID,
 		completions: make(chan struct{}, 2),
 	}
-	group, err := daramjwee.NewGroup(logger, daramjwee.WithGroupWorkers(1))
+	group, err := daramjwee.NewGroup(slog.New(logger), daramjwee.WithGroupWorkers(1))
 	require.NoError(t, err)
 	cache, err := group.NewCache(
 		cacheID,
@@ -909,24 +910,20 @@ type refreshCompletionLogger struct {
 	completions chan struct{}
 }
 
-func (l *refreshCompletionLogger) Log(keyvals ...interface{}) error {
-	var msg, cacheID, jobKind string
-	for i := 0; i+1 < len(keyvals); i += 2 {
-		key, ok := keyvals[i].(string)
-		if !ok {
-			continue
-		}
-		value, _ := keyvals[i+1].(string)
-		switch key {
-		case "msg":
-			msg = value
+func (l *refreshCompletionLogger) Enabled(_ context.Context, _ slog.Level) bool { return true }
+
+func (l *refreshCompletionLogger) Handle(_ context.Context, rec slog.Record) error {
+	var cacheID, jobKind string
+	rec.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
 		case "cache_id":
-			cacheID = value
+			cacheID = a.Value.String()
 		case "job_kind":
-			jobKind = value
+			jobKind = a.Value.String()
 		}
-	}
-	if msg == "finished background job" && cacheID == l.cacheID && jobKind == "refresh" {
+		return true
+	})
+	if rec.Message == "finished background job" && cacheID == l.cacheID && jobKind == "refresh" {
 		select {
 		case l.completions <- struct{}{}:
 		default:
@@ -935,9 +932,12 @@ func (l *refreshCompletionLogger) Log(keyvals ...interface{}) error {
 	return nil
 }
 
+func (l *refreshCompletionLogger) WithAttrs(_ []slog.Attr) slog.Handler { return l }
+func (l *refreshCompletionLogger) WithGroup(_ string) slog.Handler      { return l }
+
 func TestCache_SingleTierFilestoreStaleNotModifiedRefreshesWithoutSelfDeadlock(t *testing.T) {
 	dir := t.TempDir()
-	tier, err := filestore.New(dir, log.NewNopLogger())
+	tier, err := filestore.New(dir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	oldCachedAt := time.Now().Add(-time.Hour)

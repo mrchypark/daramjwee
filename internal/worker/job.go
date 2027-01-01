@@ -2,15 +2,13 @@ package worker
 
 import (
 	"context"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
+	"log/slog"
 )
 
-func runJobSafely(logger log.Logger, job Job, ctx context.Context) {
+func runJobSafely(logger *slog.Logger, job Job, ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
-			_ = level.Error(logger).Log("msg", "worker job panicked", "panic", r)
+			logger.Error("worker job panicked", "panic", r)
 		}
 	}()
 

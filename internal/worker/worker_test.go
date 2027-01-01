@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -48,7 +49,7 @@ func TestWorkerManager_NewManager(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			manager, err := NewManager(tc.strategy, log.NewNopLogger(), tc.pSize, tc.qSize, 1*time.Second)
+			manager, err := NewManager(tc.strategy, slog.New(slog.DiscardHandler), tc.pSize, tc.qSize, 1*time.Second)
 			if tc.expectErr {
 				require.Error(t, err)
 				require.Nil(t, manager)
@@ -64,7 +65,7 @@ func TestWorkerManager_NewManager(t *testing.T) {
 
 // TestWorkerManager_SubmitAndRun verifies that a job is successfully submitted and executed.
 func TestWorkerManager_SubmitAndRun(t *testing.T) {
-	manager, err := NewManager("pool", log.NewNopLogger(), 1, 10, 1*time.Second)
+	manager, err := NewManager("pool", slog.New(slog.DiscardHandler), 1, 10, 1*time.Second)
 	require.NoError(t, err)
 	defer manager.Shutdown(1 * time.Second)
 
@@ -91,7 +92,7 @@ func TestWorkerManager_SubmitAndRun(t *testing.T) {
 // TestWorkerManager_Shutdown_Success verifies that Shutdown completes successfully
 // when all jobs finish within the timeout.
 func TestWorkerManager_Shutdown_Success(t *testing.T) {
-	manager, err := NewManager("pool", log.NewNopLogger(), 1, 1, 5*time.Second)
+	manager, err := NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, 5*time.Second)
 	require.NoError(t, err)
 
 	jobDone := make(chan struct{})
@@ -115,7 +116,7 @@ func TestWorkerManager_Shutdown_Success(t *testing.T) {
 // TestWorkerManager_Shutdown_Timeout verifies that Shutdown correctly returns a timeout error
 // when a job takes longer than the specified timeout.
 func TestWorkerManager_Shutdown_Timeout(t *testing.T) {
-	manager, err := NewManager("pool", log.NewNopLogger(), 1, 1, 5*time.Second)
+	manager, err := NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, 5*time.Second)
 	require.NoError(t, err)
 
 	job := func(ctx context.Context) {
@@ -131,7 +132,7 @@ func TestWorkerManager_Shutdown_Timeout(t *testing.T) {
 // TestWorkerManager_JobTimeout verifies that the job's context is canceled
 // when the job exceeds its configured timeout.
 func TestWorkerManager_JobTimeout(t *testing.T) {
-	manager, err := NewManager("pool", log.NewNopLogger(), 1, 6, 10*time.Millisecond)
+	manager, err := NewManager("pool", slog.New(slog.DiscardHandler), 1, 6, 10*time.Millisecond)
 	require.NoError(t, err)
 	defer manager.Shutdown(1 * time.Second)
 
@@ -158,7 +159,7 @@ func TestWorkerManager_JobTimeout(t *testing.T) {
 // when the queue is full.
 func TestWorkerPool_JobDroppingOnFullQueue(t *testing.T) {
 	poolSize, queueSize := 1, 1
-	manager, err := NewManager("pool", log.NewNopLogger(), poolSize, queueSize, 1*time.Second)
+	manager, err := NewManager("pool", slog.New(slog.DiscardHandler), poolSize, queueSize, 1*time.Second)
 	require.NoError(t, err)
 	defer manager.Shutdown(1 * time.Second)
 
@@ -195,7 +196,7 @@ func TestShutdown_WithFullQueue(t *testing.T) {
 
 	var jobsDone atomic.Int32
 	var wg sync.WaitGroup
-	manager, err := NewManager("pool", log.NewNopLogger(), 2, 4, 1*time.Second)
+	manager, err := NewManager("pool", slog.New(slog.DiscardHandler), 2, 4, 1*time.Second)
 	require.NoError(t, err)
 
 	expectedJobsToSubmit := poolSize + queueSize + 2
@@ -226,7 +227,7 @@ func TestShutdown_WithFullQueue(t *testing.T) {
 // new jobs are dropped and a warning is logged.
 func TestPoolStrategy_DropsJob_WhenQueueIsFull_And_LogsIt(t *testing.T) {
 	var logBuf bytes.Buffer
-	logger := log.NewLogfmtLogger(&logBuf)
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 
 	poolSize, queueSize := 1, 1
 	strategy := NewPoolStrategy(logger, poolSize, queueSize, 1*time.Second)
@@ -252,13 +253,13 @@ func TestPoolStrategy_DropsJob_WhenQueueIsFull_And_LogsIt(t *testing.T) {
 
 	time.Sleep(50 * time.Millisecond)
 
-	assert.Contains(t, logBuf.String(), "level=warn msg=\"worker queue is full, dropping job\"", "A warning log should be recorded when a job is dropped.")
+	assert.Contains(t, logBuf.String(), "level=WARN msg=\"worker queue is full, dropping job\"", "A warning log should be recorded when a job is dropped.")
 
 	close(firstJobBlocker)
 }
 
 func TestAllStrategy_SubmitAfterShutdownDoesNotPanic(t *testing.T) {
-	strategy := NewAllStrategy(log.NewNopLogger(), time.Second)
+	strategy := NewAllStrategy(slog.New(slog.DiscardHandler), time.Second)
 	require.NoError(t, strategy.Shutdown(time.Second))
 
 	require.NotPanics(t, func() {
@@ -268,7 +269,7 @@ func TestAllStrategy_SubmitAfterShutdownDoesNotPanic(t *testing.T) {
 
 func TestPoolStrategy_RecoversFromJobPanic(t *testing.T) {
 	var logBuf lockedBuffer
-	strategy := NewPoolStrategy(log.NewLogfmtLogger(&logBuf), 1, 4, time.Second)
+	strategy := NewPoolStrategy(slog.New(slog.NewTextHandler(&logBuf, nil)), 1, 4, time.Second)
 	defer strategy.Shutdown(time.Second)
 
 	panicDone := make(chan struct{})
@@ -298,7 +299,7 @@ func TestPoolStrategy_RecoversFromJobPanic(t *testing.T) {
 
 func TestAllStrategy_RecoversFromJobPanic(t *testing.T) {
 	var logBuf lockedBuffer
-	strategy := NewAllStrategy(log.NewLogfmtLogger(&logBuf), time.Second)
+	strategy := NewAllStrategy(slog.New(slog.NewTextHandler(&logBuf, nil)), time.Second)
 	defer strategy.Shutdown(time.Second)
 
 	panicDone := make(chan struct{})

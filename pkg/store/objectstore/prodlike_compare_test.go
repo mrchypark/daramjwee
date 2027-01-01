@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"log/slog"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
-	"github.com/go-kit/log"
+	kitlog "github.com/go-kit/log"
 	"github.com/thanos-io/objstore"
 	azureprovider "github.com/thanos-io/objstore/providers/azure"
 
@@ -83,7 +85,7 @@ func TestObjstoreProdLikeCompareHarness(t *testing.T) {
 	})
 
 	writeDir := t.TempDir()
-	store := New(bucket, log.NewNopLogger(),
+	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(writeDir),
 		WithPackThreshold(packedThreshold),
 		WithPageSize(pageSize),
@@ -113,7 +115,7 @@ func TestObjstoreProdLikeCompareHarness(t *testing.T) {
 	writeStats.DurationMs = time.Since(writeStart).Milliseconds()
 	bucket.reset()
 
-	coldStore := New(bucket, log.NewNopLogger(),
+	coldStore := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(packedThreshold),
 		WithPageSize(pageSize),
@@ -200,7 +202,7 @@ func newAzuriteRecordingBucket(t *testing.T) *recordingBucket {
 		ContainerName:           fmt.Sprintf("prodlike-%d", time.Now().UnixNano()),
 	}
 
-	bucket, err := azureprovider.NewBucketWithConfig(log.NewNopLogger(), conf, "daramjwee", wrapAzuriteTransport)
+	bucket, err := azureprovider.NewBucketWithConfig(kitlog.NewNopLogger(), conf, "daramjwee", wrapAzuriteTransport)
 	if err != nil {
 		t.Fatalf("failed to create azurite bucket: %v", err)
 	}

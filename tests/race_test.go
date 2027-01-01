@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/cache"
@@ -19,7 +19,7 @@ import (
 
 // createTestCacheForRace creates a cache with proper freshness settings for race tests
 func createTestCacheForRace() (daramjwee.Cache, error) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	memStore := memstore.New(1*1024*1024, policy.NewLRU())
 
 	return daramjwee.New(

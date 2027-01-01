@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
@@ -27,7 +28,7 @@ func TestObjstoreAdapter_ReadsLegacyObjects(t *testing.T) {
 	require.NoError(t, bucket.Upload(ctx, "legacy-key", strings.NewReader("legacy body")))
 	require.NoError(t, bucket.Upload(ctx, legacyMetaPath("legacy-key"), strings.NewReader(string(metaBytes))))
 
-	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	store := NewObjstoreAdapter(bucket, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
 
 	reader, meta, err := store.GetStream(ctx, "legacy-key")
@@ -51,7 +52,7 @@ func TestObjstoreAdapter_PrefersModernEntriesOverLegacyFallback(t *testing.T) {
 	require.NoError(t, bucket.Upload(ctx, "same-key", strings.NewReader("legacy body")))
 	require.NoError(t, bucket.Upload(ctx, legacyMetaPath("same-key"), strings.NewReader(string(metaBytes))))
 
-	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	store := NewObjstoreAdapter(bucket, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
 	writer, err := store.BeginSet(ctx, "same-key", &daramjwee.Metadata{CacheTag: "modern"})
 	require.NoError(t, err)
@@ -72,7 +73,7 @@ func TestObjstoreAdapter_PrefersModernEntriesOverLegacyFallback(t *testing.T) {
 func TestObjstoreAdapter_StagedWriteCommitsOnlyOnCommit(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	store := NewObjstoreAdapter(bucket, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
 	staging, ok := store.(daramjwee.StagingStore)
 	require.True(t, ok)
@@ -102,7 +103,7 @@ func TestObjstoreAdapter_DeleteRemovesLegacyObjects(t *testing.T) {
 	require.NoError(t, bucket.Upload(ctx, "legacy-delete", strings.NewReader("legacy body")))
 	require.NoError(t, bucket.Upload(ctx, legacyMetaPath("legacy-delete"), strings.NewReader(string(metaBytes))))
 
-	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	store := NewObjstoreAdapter(bucket, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
 	require.NoError(t, store.Delete(ctx, "legacy-delete"))
 
@@ -116,7 +117,7 @@ func TestObjstoreAdapter_DeleteDoesNotRemoveRawNamesWithoutLegacyMetadata(t *tes
 	key := "checkpoints/example/latest.json"
 	require.NoError(t, bucket.Upload(ctx, key, strings.NewReader("internal object body")))
 
-	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	store := NewObjstoreAdapter(bucket, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
 	require.NoError(t, store.Delete(ctx, key))
 
@@ -135,7 +136,7 @@ func TestObjstoreAdapter_DeleteRemovesOrphanedLegacyPayloadWithoutMetadata(t *te
 	key := "legacy-orphan"
 	require.NoError(t, bucket.Upload(ctx, key, strings.NewReader("legacy body")))
 
-	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	store := NewObjstoreAdapter(bucket, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
 	require.NoError(t, store.Delete(ctx, key))
 
@@ -149,7 +150,7 @@ func TestObjstoreAdapter_DeleteRemovesLegacyObjectsEvenWithCorruptMetadata(t *te
 	require.NoError(t, bucket.Upload(ctx, "legacy-corrupt", strings.NewReader("legacy body")))
 	require.NoError(t, bucket.Upload(ctx, legacyMetaPath("legacy-corrupt"), strings.NewReader("{invalid json")))
 
-	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	store := NewObjstoreAdapter(bucket, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
 	require.NoError(t, store.Delete(ctx, "legacy-corrupt"))
 
@@ -161,7 +162,7 @@ func TestObjstoreAdapter_DeleteRemovesLegacyObjectsEvenWithCorruptMetadata(t *te
 
 func TestObjstoreAdapter_ForwardsOptionalStoreInterfaces(t *testing.T) {
 	bucket := objstore.NewInMemBucket()
-	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	store := NewObjstoreAdapter(bucket, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
 
 	usesCtx, ok := store.(daramjwee.BeginSetUsesContext)
@@ -172,7 +173,7 @@ func TestObjstoreAdapter_ForwardsOptionalStoreInterfaces(t *testing.T) {
 	require.True(t, ok, "adapter must implement TierValidator")
 	assert.NoError(t, validator.ValidateTier(0))
 
-	badStore := NewObjstoreAdapter(nil, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	badStore := NewObjstoreAdapter(nil, slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 	badValidator, ok := badStore.(daramjwee.TierValidator)
 	require.True(t, ok)
 	assert.Error(t, badValidator.ValidateTier(0))

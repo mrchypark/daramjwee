@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-kit/log/level"
 	"github.com/goccy/go-json"
 	"github.com/thanos-io/objstore"
 
@@ -96,7 +95,7 @@ func (s *Store) scheduleFlushLocked() {
 
 		err := s.flushPendingAcquired(context.Background())
 		if err != nil {
-			_ = level.Warn(s.logger).Log("msg", "objectstore flush failed", "err", err)
+			s.logger.Warn("objectstore flush failed", "err", err)
 		}
 		s.flushMu.Lock()
 		s.flushScheduled = false

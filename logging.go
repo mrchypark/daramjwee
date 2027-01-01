@@ -1,12 +1,10 @@
 package daramjwee
 
 import (
+	"context"
+	"log/slog"
 	"os"
-	"reflect"
 	"sync"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 )
 
 var (
@@ -14,47 +12,48 @@ var (
 	diagnosticsEnabledVal  bool
 )
 
-func isNoopLogger(logger log.Logger) bool {
-	if logger == nil {
-		return true
+func isNoopLogger(logger *slog.Logger) bool {
+	return logger == nil || logger.Handler() == slog.DiscardHandler
+}
+
+func (c *DaramjweeCache) logKV(lvl slog.Level, keyvals ...any) {
+	if c.config.loggingDisabled || c.logger == nil || !c.logger.Enabled(context.Background(), lvl) {
+		return
 	}
-	typ := reflect.TypeOf(logger)
-	return typ != nil && typ.PkgPath() == "github.com/go-kit/log" && typ.Name() == "nopLogger"
+	msg := ""
+	attrs := keyvals
+	if len(keyvals) >= 2 {
+		if k, ok := keyvals[0].(string); ok && k == "msg" {
+			if m, ok := keyvals[1].(string); ok {
+				msg = m
+				attrs = keyvals[2:]
+			}
+		}
+	}
+	c.logger.Log(context.Background(), lvl, msg, attrs...)
 }
 
 func (c *DaramjweeCache) debugLog(keyvals ...any) {
-	if c.config.loggingDisabled || c.logger == nil {
-		return
-	}
-	_ = level.Debug(c.logger).Log(keyvals...)
+	c.logKV(slog.LevelDebug, keyvals...)
 }
 
 // debugEnabled reports whether debug logging is enabled. Hot paths must
 // check this before calling debugLog to avoid variadic argument packing
 // allocations when logging is disabled.
 func (c *DaramjweeCache) debugEnabled() bool {
-	return !c.config.loggingDisabled && c.logger != nil
+	return !c.config.loggingDisabled && c.logger != nil && c.logger.Enabled(context.Background(), slog.LevelDebug)
 }
 
 func (c *DaramjweeCache) infoLog(keyvals ...any) {
-	if c.config.loggingDisabled || c.logger == nil {
-		return
-	}
-	_ = level.Info(c.logger).Log(keyvals...)
+	c.logKV(slog.LevelInfo, keyvals...)
 }
 
 func (c *DaramjweeCache) warnLog(keyvals ...any) {
-	if c.config.loggingDisabled || c.logger == nil {
-		return
-	}
-	_ = level.Warn(c.logger).Log(keyvals...)
+	c.logKV(slog.LevelWarn, keyvals...)
 }
 
 func (c *DaramjweeCache) errorLog(keyvals ...any) {
-	if c.config.loggingDisabled || c.logger == nil {
-		return
-	}
-	_ = level.Error(c.logger).Log(keyvals...)
+	c.logKV(slog.LevelError, keyvals...)
 }
 
 func (c *DaramjweeCache) diagnosticLog(event, key string, generation uint64, keyvals ...any) {

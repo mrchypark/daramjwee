@@ -6,7 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,7 +42,7 @@ func TestDaramjweeCache_Close_RemovesRuntimeStateAfterTimeout(t *testing.T) {
 	hookCalls := 0
 
 	cache := &DaramjweeCache{
-		logger:  log.NewNopLogger(),
+		logger:  slog.New(slog.DiscardHandler),
 		runtime: rt,
 		cacheID: "cache-a",
 		config: cacheConfig{

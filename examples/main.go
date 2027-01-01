@@ -11,8 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
@@ -101,15 +100,14 @@ func ExampleOriginFetcher_Fetch() {
 // main sets up and runs a daramjwee cache example with a file-based tier 0 store
 // and a simulated origin server, exposing cached content via an HTTP server.
 func main() {
-	logger := log.NewLogfmtLogger(os.Stderr)
-	logger = level.NewFilter(logger, level.AllowDebug())
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	tier0StoreDir := "./daramjwee-tier0-store"
 	if err := os.MkdirAll(tier0StoreDir, 0755); err != nil {
 		panic(err)
 	}
 
-	tier0Store, err := filestore.New(tier0StoreDir, log.With(logger, "tier", "0"))
+	tier0Store, err := filestore.New(tier0StoreDir, logger.With("tier", "0"))
 	if err != nil {
 		panic(err)
 	}

@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,7 +45,7 @@ func setupTestStore(t *testing.T, opts ...Option) *FileStore {
 		os.RemoveAll(dir)
 	})
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	fs, err := New(dir, logger, opts...)
 	require.NoError(t, err, "failed to create filestore")
 
@@ -956,7 +957,7 @@ func TestFileStore_LegacyPathRemainsReadableAndDeletable(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	fs2, err := New(fs.baseDir, log.NewNopLogger())
+	fs2, err := New(fs.baseDir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	reader, meta, err := fs2.GetStream(ctx, key)
@@ -988,7 +989,7 @@ func TestFileStore_OverwriteLegacyPathRemovesLegacyFile(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	fs2, err := New(fs.baseDir, log.NewNopLogger())
+	fs2, err := New(fs.baseDir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	writer, err := fs2.BeginSet(ctx, key, &daramjwee.Metadata{CacheTag: "new"})
@@ -1116,7 +1117,7 @@ func TestFileStore_EncodedNamespaceDoesNotClaimAmbiguousLegacyFile(t *testing.T)
 
 func TestFileStore_EncodedNamespaceDoesNotClaimAmbiguousLegacyFileWithTrailingSlashBaseDir(t *testing.T) {
 	dir := t.TempDir()
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	ctx := context.Background()
 
 	fs, err := New(dir+string(os.PathSeparator), logger)
@@ -1182,7 +1183,7 @@ func TestFileStore_LegacyB64PrefixedKeyRemainsReachable(t *testing.T) {
 
 func TestFileStore_ReopenPreservesLegacyB64PrefixedKeyTracking(t *testing.T) {
 	dir := t.TempDir()
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	ctx := context.Background()
 	key := "b64_Zm9v"
 	legacyPath := legacyDataPathForTest(dir, key)
@@ -1216,7 +1217,7 @@ func TestFileStore_NewFailsWhenAmbiguousLegacyFileHasShortMetadata(t *testing.T)
 	// than are present to make that scan fail deterministically.
 	require.NoError(t, os.WriteFile(legacyPath, []byte{0, 0, 0, 2, '{'}, 0644))
 
-	fs, err := New(dir, log.NewNopLogger())
+	fs, err := New(dir, slog.New(slog.DiscardHandler))
 	require.Nil(t, fs)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "initialize current size")
@@ -1239,13 +1240,13 @@ func TestFileStore_NewFailureDoesNotMutateEvictionPolicy(t *testing.T) {
 	// the policy before the malformed ambiguous legacy entry returns an error.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "b64_broken"), []byte{0, 0, 0, 2, '{'}, 0644))
 
-	fs, err := New(dir, log.NewNopLogger(), WithEviction(policy))
+	fs, err := New(dir, slog.New(slog.DiscardHandler), WithEviction(policy))
 	require.Nil(t, fs)
 	require.True(t, errors.Is(err, io.ErrUnexpectedEOF))
 	assert.Empty(t, policy.entries)
 	assert.Empty(t, policy.order)
 
-	clean, err := New(t.TempDir(), log.NewNopLogger(), WithEviction(policy), WithCapacity(1))
+	clean, err := New(t.TempDir(), slog.New(slog.DiscardHandler), WithEviction(policy), WithCapacity(1))
 	require.NoError(t, err)
 	writer, err := clean.BeginSet(context.Background(), "fresh", nil)
 	require.NoError(t, err)
@@ -1290,7 +1291,7 @@ func (p *recordingEvictionPolicy) Evict() []string {
 
 func TestFileStore_InitializeCurrentSizeDoesNotDoubleCountDuplicateLogicalKeys(t *testing.T) {
 	dir := t.TempDir()
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	key := "foo"
 	legacyPath := legacyDataPathForTest(dir, key)
 	encodedPath := filepath.Join(dir, encodedKeyDir, encodeKey(key))
@@ -1405,7 +1406,7 @@ func setupBenchmarkStore(b *testing.B, opts ...Option) *FileStore {
 	require.NoError(b, err)
 	b.Cleanup(func() { os.RemoveAll(dir) })
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	fs, err := New(dir, logger, opts...)
 	require.NoError(b, err)
 	return fs
@@ -1534,7 +1535,7 @@ func TestFileStore_NewWithNilLoggerDoesNotPanic(t *testing.T) {
 
 func TestFileStore_LongKeyExceeding255Bytes(t *testing.T) {
 	dir := t.TempDir()
-	fs, err := New(dir, log.NewNopLogger())
+	fs, err := New(dir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	ctx := context.Background()
@@ -1554,7 +1555,7 @@ func TestFileStore_LongKeyExceeding255Bytes(t *testing.T) {
 	assert.Equal(t, "long-v1", meta.CacheTag)
 
 	// Reopen and verify size accounting and lookup survive restart.
-	fs2, err := New(dir, log.NewNopLogger())
+	fs2, err := New(dir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	assert.Contains(t, fs2.fileSizes, longKey)
 
@@ -1569,7 +1570,7 @@ func TestFileStore_LongKeyExceeding255Bytes(t *testing.T) {
 
 func TestFileStore_UpdateAfterSetDoesNotOrphanSkippedSelfKey(t *testing.T) {
 	p := policy.NewS3FIFO(100, 10) // smallCapacity = 10 bytes
-	fs, err := New(t.TempDir(), log.NewNopLogger(), WithCapacity(100), WithEviction(p))
+	fs, err := New(t.TempDir(), slog.New(slog.DiscardHandler), WithCapacity(100), WithEviction(p))
 	require.NoError(t, err)
 
 	ctx := context.Background()
@@ -1594,7 +1595,7 @@ func TestFileStore_UpdateAfterSetDoesNotOrphanSkippedSelfKey(t *testing.T) {
 }
 
 func TestFileStore_GetStreamAtomicModeDoesNotBlockConcurrentWriter(t *testing.T) {
-	fs, err := New(t.TempDir(), log.NewNopLogger())
+	fs, err := New(t.TempDir(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	ctx := context.Background()
 
@@ -1652,7 +1653,7 @@ func TestFileStore_InitializeCurrentSizeCountsNestedLegacyFiles(t *testing.T) {
 	payload = append(payload, []byte("nested-body")...)
 	require.NoError(t, os.WriteFile(nestedPath, payload, 0o644))
 
-	fs, err := New(dir, log.NewNopLogger())
+	fs, err := New(dir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(len(payload)), fs.currentSize, "nested legacy file size must be counted on startup")

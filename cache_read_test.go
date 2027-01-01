@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,7 +98,7 @@ func TestIsConditionalRequestSatisfied(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cache := &DaramjweeCache{logger: log.NewNopLogger()}
+			cache := &DaramjweeCache{logger: slog.New(slog.DiscardHandler)}
 			got := cache.isConditionalRequestSatisfied(tt.req, tt.meta)
 			assert.Equal(t, tt.expected, got)
 		})
@@ -108,7 +109,7 @@ func TestTopTierCloseCallback(t *testing.T) {
 	t.Run("not stale returns cancel handler", func(t *testing.T) {
 		cancelCalled := false
 		cancel := func() { cancelCalled = true }
-		cache := &DaramjweeCache{logger: log.NewNopLogger()}
+		cache := &DaramjweeCache{logger: slog.New(slog.DiscardHandler)}
 
 		handler := cache.topTierCloseCallback(context.Background(), "key", nil, cancel, &Metadata{}, false, nil)
 		handler()
@@ -127,7 +128,7 @@ func TestTopTierCloseCallback(t *testing.T) {
 			generation: 1,
 		}
 		observedGen.coord.committedGeneration.Store(1)
-		cache := &DaramjweeCache{logger: log.NewNopLogger()}
+		cache := &DaramjweeCache{logger: slog.New(slog.DiscardHandler)}
 
 		handler := cache.topTierCloseCallback(context.Background(), "key", nil, cancel, &Metadata{CacheTag: "v1"}, true, observedGen)
 		require.NotNil(t, handler)
@@ -219,7 +220,7 @@ func TestPlanLowerTierHit(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cache := &DaramjweeCache{logger: log.NewNopLogger(), tiers: []Store{&dummyStore{}}}
+			cache := &DaramjweeCache{logger: slog.New(slog.DiscardHandler), tiers: []Store{&dummyStore{}}}
 
 			p := lowerTierHitParams{
 				key:              "key",
@@ -252,7 +253,7 @@ func TestPlanLowerTierHit(t *testing.T) {
 
 func TestPlanLowerTierHitRecordsProbationOnce(t *testing.T) {
 	cache := &DaramjweeCache{
-		logger:    log.NewNopLogger(),
+		logger:    slog.New(slog.DiscardHandler),
 		tiers:     []Store{&dummyStore{}},
 		probation: newPromotionProbation(1),
 	}
@@ -268,7 +269,7 @@ func TestPlanLowerTierHitRecordsProbationOnce(t *testing.T) {
 
 func TestExecuteLowerTierPlanRejectsNonCanonicalPlan(t *testing.T) {
 	var cancelled atomic.Int32
-	cache := &DaramjweeCache{logger: log.NewNopLogger()}
+	cache := &DaramjweeCache{logger: slog.New(slog.DiscardHandler)}
 	resp, err := cache.executeLowerTierPlan(lowerTierHitParams{
 		cancel: func() { cancelled.Add(1) },
 	}, ReadPlan{Reply: ReplyOK, Body: BodyStream}, nil)
@@ -283,7 +284,7 @@ func TestServeLowerTierWithoutPromotion(t *testing.T) {
 		cancelCalled := false
 		cancel := func() { cancelCalled = true }
 		src := io.NopCloser(strings.NewReader("data"))
-		cache := &DaramjweeCache{logger: log.NewNopLogger()}
+		cache := &DaramjweeCache{logger: slog.New(slog.DiscardHandler)}
 
 		p := lowerTierHitParams{
 			key:    "key",
@@ -303,7 +304,7 @@ func TestServeLowerTierWithoutPromotion(t *testing.T) {
 		cancelCalled := false
 		cancel := func() { cancelCalled = true }
 		src := io.NopCloser(strings.NewReader("data"))
-		cache := &DaramjweeCache{logger: log.NewNopLogger()}
+		cache := &DaramjweeCache{logger: slog.New(slog.DiscardHandler)}
 
 		p := lowerTierHitParams{
 			key:    "key",
@@ -323,7 +324,7 @@ func TestServeLowerTierWithoutPromotion(t *testing.T) {
 		cancelCalled := false
 		cancel := func() { cancelCalled = true }
 		src := io.NopCloser(strings.NewReader("data"))
-		cache := &DaramjweeCache{logger: log.NewNopLogger()}
+		cache := &DaramjweeCache{logger: slog.New(slog.DiscardHandler)}
 
 		p := lowerTierHitParams{
 			key:    "key",
@@ -355,7 +356,7 @@ func TestHandleStaleLowerTierHit(t *testing.T) {
 		observedGen.coord.committedGeneration.Store(1)
 		cache := &DaramjweeCache{
 			tiers:  []Store{&nullStore{}},
-			logger: log.NewNopLogger(),
+			logger: slog.New(slog.DiscardHandler),
 		}
 
 		resp, err := cache.handleStaleLowerTierHit(context.Background(), "key", 0, nil, src, &Metadata{IsNegative: true}, cancel, observedGen)
@@ -378,7 +379,7 @@ func TestHandleStaleLowerTierHit(t *testing.T) {
 		observedGen.coord.committedGeneration.Store(1)
 		cache := &DaramjweeCache{
 			tiers:  []Store{&nullStore{}},
-			logger: log.NewNopLogger(),
+			logger: slog.New(slog.DiscardHandler),
 		}
 
 		resp, err := cache.handleStaleLowerTierHit(context.Background(), "key", 0, nil, src, &Metadata{CacheTag: "v1"}, cancel, observedGen)
@@ -454,7 +455,7 @@ func TestCanAttemptExpectedTopWrite(t *testing.T) {
 func TestHandleMissFetchError(t *testing.T) {
 	t.Run("ErrCacheableNotFound higher tiers clean", func(t *testing.T) {
 		cache := &DaramjweeCache{
-			logger: log.NewNopLogger(),
+			logger: slog.New(slog.DiscardHandler),
 			tiers:  []Store{&nullStore{}},
 		}
 		cancelCalled := false
@@ -471,7 +472,7 @@ func TestHandleMissFetchError(t *testing.T) {
 
 	t.Run("ErrCacheableNotFound higher tiers dirty", func(t *testing.T) {
 		cache := &DaramjweeCache{
-			logger: log.NewNopLogger(),
+			logger: slog.New(slog.DiscardHandler),
 			tiers:  []Store{&nullStore{}},
 		}
 		cancelCalled := false
@@ -489,7 +490,7 @@ func TestHandleMissFetchError(t *testing.T) {
 
 	t.Run("ErrNotModified higher tiers dirty", func(t *testing.T) {
 		cache := &DaramjweeCache{
-			logger: log.NewNopLogger(),
+			logger: slog.New(slog.DiscardHandler),
 			tiers:  []Store{&nullStore{}},
 		}
 		cancelCalled := false
@@ -506,7 +507,7 @@ func TestHandleMissFetchError(t *testing.T) {
 
 	t.Run("other error", func(t *testing.T) {
 		cache := &DaramjweeCache{
-			logger: log.NewNopLogger(),
+			logger: slog.New(slog.DiscardHandler),
 			tiers:  []Store{&nullStore{}},
 		}
 		cancelCalled := false
@@ -526,7 +527,7 @@ func TestHandleMissFetchError(t *testing.T) {
 func TestStaleGenerationFromSnapshot_PreventsABAAfterCoordinatorEviction(t *testing.T) {
 	store := newMetadataOwnershipStore()
 	cache := &DaramjweeCache{
-		logger: log.NewNopLogger(),
+		logger: slog.New(slog.DiscardHandler),
 		tiers:  []Store{store},
 		config: cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
 	}
