@@ -1,11 +1,13 @@
 # Observability
 
-daramjwee emits structured key/value logs through `go-kit/log`. Pass a filtered
-logger to `New` or `NewGroup` to control verbosity:
+daramjwee emits structured logs through Go's standard library `log/slog`. Pass a
+configured `*slog.Logger` to `New` or `NewGroup` (or `nil` to discard logs) to
+control verbosity and format:
 
 ```go
-logger := log.NewLogfmtLogger(os.Stderr)
-logger = level.NewFilter(logger, level.AllowDebug())
+logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+    Level: slog.LevelDebug,
+}))
 cache, err := daramjwee.New(logger, /* stores and options */)
 ```
 

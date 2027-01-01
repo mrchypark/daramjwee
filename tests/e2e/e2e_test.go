@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1003,6 +1002,3 @@ func TestE2E_CacheKeyWithSpecialChars(t *testing.T) {
 	require.Equal(t, "path-value", body)
 	require.Equal(t, 1, o.hitCount("path/to/resource"), "hot hit must not touch origin")
 }
-
-// Keep os referenced in case later tests add file-based assertions.
-var _ = os.Getenv
