@@ -3,16 +3,16 @@
 package stripedlock
 
 import (
+	"hash/maphash"
 	"sync"
-
-	"github.com/zeebo/xxh3"
 )
 
 // Manager provides striped locking using a fixed number of RWMutexes.
-// Keys are distributed across slots using xxh3 hashing.
+// Keys are distributed across slots using hash/maphash.
 type Manager struct {
 	locks []sync.RWMutex
 	slots uint64
+	seed  maphash.Seed
 }
 
 // New creates a new striped lock manager with the given number of slots.
@@ -24,11 +24,12 @@ func New(slots int) *Manager {
 	return &Manager{
 		locks: make([]sync.RWMutex, slots),
 		slots: uint64(slots),
+		seed:  maphash.MakeSeed(),
 	}
 }
 
 func (m *Manager) slot(key string) uint64 {
-	return xxh3.HashString(key) % m.slots
+	return maphash.String(m.seed, key) % m.slots
 }
 
 // Slot returns the slot index for the given key, useful for ordered locking.
