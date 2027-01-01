@@ -7,7 +7,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
@@ -18,7 +19,7 @@ func FuzzObjectStoreSequentialOperations(f *testing.F) {
 	f.Add([]byte{7, 5, 3, 1, 0, 2, 4, 6})
 
 	f.Fuzz(func(t *testing.T, ops []byte) {
-		store := New(objstore.NewInMemBucket(), log.NewNopLogger(), WithDir(t.TempDir()))
+		store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 		store.autoFlush = false
 
 		ctx := context.Background()

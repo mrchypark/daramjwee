@@ -3,10 +3,9 @@ module github.com/mrchypark/daramjwee/pkg/store/adapter
 go 1.26.1
 
 require (
-	github.com/go-kit/log v0.2.1
 	github.com/goccy/go-json v0.12.0
-	github.com/mrchypark/daramjwee v0.15.3
-	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.16.0
+	github.com/mrchypark/daramjwee v0.17.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.17.0
 	github.com/stretchr/testify v1.12.1
 	github.com/thanos-io/objstore v0.0.0-20261217161244-1bfee7d095b3
 )
@@ -16,6 +15,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/efficientgo/core v1.0.0-rc.3 // indirect
+	github.com/go-kit/log v0.2.1 // indirect
 	github.com/go-logfmt/logfmt v0.6.1 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect

@@ -3,8 +3,6 @@ package objectstore
 import (
 	"io"
 	"os"
-
-	"github.com/go-kit/log/level"
 )
 
 var openLocalSegmentFile = os.Open
@@ -52,7 +50,7 @@ func (s *Store) releaseLocalSegment(segmentPath string) {
 			delete(s.reclaimableSegs, segmentPath)
 		}
 	} else {
-		_ = level.Error(s.logger).Log("msg", "invalid refcount on segment release", "path", segmentPath, "refs", refs)
+		s.logger.Error("invalid refcount on segment release", "path", segmentPath, "refs", refs)
 	}
 	s.segmentRefsMu.Unlock()
 
@@ -105,6 +103,6 @@ func (s *Store) reclaimDurableLocalSegments() {
 
 func (s *Store) reclaimLocalSegmentNow(segmentPath string) {
 	if err := removeLocalSegment(segmentPath); err != nil {
-		_ = level.Warn(s.logger).Log("msg", "failed to reclaim local segment file", "path", segmentPath, "err", err)
+		s.logger.Warn("failed to reclaim local segment file", "path", segmentPath, "err", err)
 	}
 }

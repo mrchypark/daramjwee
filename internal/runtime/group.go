@@ -3,11 +3,9 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 )
 
 type rejectReason string
@@ -21,7 +19,7 @@ const (
 func (r rejectReason) String() string { return string(r) }
 
 type Group struct {
-	logger log.Logger
+	logger *slog.Logger
 
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -56,7 +54,10 @@ type queuedJob struct {
 	job     Job
 }
 
-func NewGroup(logger log.Logger, workers int, timeout time.Duration) Runtime {
+func NewGroup(logger *slog.Logger, workers int, timeout time.Duration) Runtime {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	if workers <= 0 {
 		workers = 1
 	}
@@ -146,8 +147,8 @@ func (r *Group) Submit(cacheID string, kind JobKind, job Job) error {
 	default:
 		return reject(rejectReasonQueueFull, len(state.queue), state.queueLimit)
 	}
-	_ = level.Debug(r.logger).Log(
-		"msg", "queued background job",
+	r.logger.Debug(
+		"queued background job",
 		"cache_id", cacheID,
 		"job_kind", kind.String(),
 		"queue_depth", len(state.queue),
@@ -183,8 +184,8 @@ func (r *Group) RemoveCache(cacheID string) {
 }
 
 func (r *Group) noteRejectLocked(cacheID string, kind JobKind, reason rejectReason, depth, limit int) {
-	_ = level.Warn(r.logger).Log(
-		"msg", "rejected background job",
+	r.logger.Warn(
+		"rejected background job",
 		"cache_id", cacheID,
 		"job_kind", kind.String(),
 		"queue_depth", depth,
@@ -230,7 +231,7 @@ func (r *Group) CloseCache(cacheID string, timeout time.Duration) error {
 		}
 	}
 
-	_ = level.Info(r.logger).Log("msg", "closing cache runtime", "cache_id", cacheID, "dropped_jobs", dropped, "timeout", timeout)
+	r.logger.Info("closing cache runtime", "cache_id", cacheID, "dropped_jobs", dropped, "timeout", timeout)
 	return r.waitForCacheClose(cacheID, done, timeout)
 }
 
@@ -256,7 +257,7 @@ func (r *Group) Shutdown(timeout time.Duration) error {
 				droppedJobs = append(droppedJobs, <-state.queue)
 			}
 			r.cacheCloseDoneLocked(state)
-			_ = level.Info(r.logger).Log("msg", "closing cache runtime", "cache_id", cacheID, "dropped_jobs", dropped, "timeout", timeout)
+			r.logger.Info("closing cache runtime", "cache_id", cacheID, "dropped_jobs", dropped, "timeout", timeout)
 		}
 		r.cond.Broadcast()
 		r.mu.Unlock()
@@ -279,7 +280,7 @@ func (r *Group) Shutdown(timeout time.Duration) error {
 		case <-done:
 			r.shutdownErr = nil
 		case <-timer.C:
-			_ = level.Warn(r.logger).Log("msg", "group runtime shutdown timed out", "timeout", timeout)
+			r.logger.Warn("group runtime shutdown timed out", "timeout", timeout)
 			r.shutdownErr = ErrShutdownTimeout
 		}
 	})
@@ -305,19 +306,19 @@ func (r *Group) workerLoop(_ int) {
 			state.active--
 			r.notifyCacheActivityLocked(state)
 			r.mu.Unlock()
-			_ = level.Debug(r.logger).Log("msg", "dropping dequeued job for closed cache", "cache_id", cacheID, "job_kind", job.kind.String())
+			r.logger.Debug("dropping dequeued job for closed cache", "cache_id", cacheID, "job_kind", job.kind.String())
 			continue
 		}
 
 		ctx, cancel := context.WithTimeout(state.ctx, r.timeout)
-		_ = level.Debug(r.logger).Log("msg", "starting background job", "cache_id", cacheID, "job_kind", job.kind.String())
+		r.logger.Debug("starting background job", "cache_id", cacheID, "job_kind", job.kind.String())
 		func() {
 			defer func() {
 				cancel()
 				if rec := recover(); rec != nil {
-					_ = level.Error(r.logger).Log("msg", "background job panicked", "cache_id", cacheID, "job_kind", job.kind.String(), "panic", rec)
+					r.logger.Error("background job panicked", "cache_id", cacheID, "job_kind", job.kind.String(), "panic", rec)
 				} else {
-					_ = level.Debug(r.logger).Log("msg", "finished background job", "cache_id", cacheID, "job_kind", job.kind.String())
+					r.logger.Debug("finished background job", "cache_id", cacheID, "job_kind", job.kind.String())
 				}
 				r.mu.Lock()
 				state.active--
@@ -418,7 +419,7 @@ func (r *Group) waitForCacheClose(cacheID string, done <-chan struct{}, timeout 
 	case <-done:
 		return nil
 	case <-timer.C:
-		_ = level.Warn(r.logger).Log("msg", "cache close timed out", "cache_id", cacheID, "timeout", timeout)
+		r.logger.Warn("cache close timed out", "cache_id", cacheID, "timeout", timeout)
 		return ErrShutdownTimeout
 	}
 }

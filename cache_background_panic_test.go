@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/mrchypark/daramjwee/internal/runtime"
@@ -216,7 +217,7 @@ func (f panicRefreshFetcher) Fetch(context.Context, *Metadata) (*FetchResult, er
 
 func newPanicTestRuntime(t *testing.T) backgroundRuntime {
 	t.Helper()
-	manager, err := worker.NewManager("pool", log.NewNopLogger(), 1, 4, time.Second)
+	manager, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 4, time.Second)
 	require.NoError(t, err)
 	return runtime.NewStandalone(manager)
 }
@@ -285,7 +286,7 @@ func TestPersistBackgroundPanicReleasesCoordinator(t *testing.T) {
 				tiers:   []Store{source},
 				runtime: runtime,
 				cacheID: "persist-panic-" + panicAt,
-				logger:  log.NewNopLogger(),
+				logger:  slog.New(slog.DiscardHandler),
 				config:  cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
 			}
 			t.Cleanup(cache.Close)
@@ -312,7 +313,7 @@ func TestRefreshBackgroundPanicReleasesCoordinator(t *testing.T) {
 				tiers:   []Store{top},
 				runtime: runtime,
 				cacheID: "refresh-panic-" + panicAt,
-				logger:  log.NewNopLogger(),
+				logger:  slog.New(slog.DiscardHandler),
 				config:  cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
 			}
 			t.Cleanup(cache.Close)
@@ -343,7 +344,7 @@ func TestNotModifiedFallbackPanicReleasesCoordinator(t *testing.T) {
 				tiers:   []Store{top, fallback},
 				runtime: runtime,
 				cacheID: "not-modified-fallback-panic-" + panicAt,
-				logger:  log.NewNopLogger(),
+				logger:  slog.New(slog.DiscardHandler),
 				config:  cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
 			}
 			t.Cleanup(cache.Close)
@@ -377,7 +378,7 @@ func TestNotModifiedStaleTopWritePanicReleasesCoordinator(t *testing.T) {
 		tiers:   []Store{top},
 		runtime: runtime,
 		cacheID: "not-modified-stale-top-panic",
-		logger:  log.NewNopLogger(),
+		logger:  slog.New(slog.DiscardHandler),
 		config:  cacheConfig{opTimeout: time.Second, closeTimeout: time.Second, positiveFreshness: time.Minute},
 	}
 	t.Cleanup(cache.Close)
@@ -404,7 +405,7 @@ func TestCacheableNotFoundCommitPanicAbortsAndReleasesCoordinator(t *testing.T) 
 		tiers:   []Store{top},
 		runtime: runtime,
 		cacheID: "cacheable-not-found-commit-panic",
-		logger:  log.NewNopLogger(),
+		logger:  slog.New(slog.DiscardHandler),
 		config:  cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
 	}
 	t.Cleanup(cache.Close)

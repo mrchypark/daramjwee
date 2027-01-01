@@ -3,10 +3,8 @@ package worker
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 )
 
 // Job defines a unit of work to be executed asynchronously by a worker.
@@ -25,12 +23,15 @@ type Strategy interface {
 // Manager manages worker strategies and dispatches jobs.
 type Manager struct {
 	strategy Strategy
-	logger   log.Logger
+	logger   *slog.Logger
 }
 
 // NewManager creates a new worker manager with the specified strategy.
 // jobTimeout is the maximum execution time applied to each background job.
-func NewManager(strategyType string, logger log.Logger, poolSize int, queueSize int, jobTimeout time.Duration) (*Manager, error) {
+func NewManager(strategyType string, logger *slog.Logger, poolSize int, queueSize int, jobTimeout time.Duration) (*Manager, error) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	if jobTimeout <= 0 {
 		jobTimeout = 30 * time.Second // Default timeout
 	}
@@ -59,12 +60,12 @@ func (m *Manager) Submit(job Job) bool {
 // Shutdown safely shuts down the worker manager.
 // It calls the Shutdown method of the underlying strategy.
 func (m *Manager) Shutdown(timeout time.Duration) error {
-	_ = level.Info(m.logger).Log("msg", "shutting down worker manager")
+	m.logger.Info("shutting down worker manager")
 	err := m.strategy.Shutdown(timeout)
 	if err != nil {
-		_ = level.Error(m.logger).Log("msg", "error during shutdown", "err", err)
+		m.logger.Error("error during shutdown", "err", err)
 		return err
 	}
-	_ = level.Info(m.logger).Log("msg", "worker manager shutdown complete")
+	m.logger.Info("worker manager shutdown complete")
 	return nil
 }

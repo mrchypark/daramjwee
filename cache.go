@@ -5,11 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/go-kit/log"
 )
 
 // Package-level nop cancel function to avoid allocation on hot path.
@@ -33,7 +32,7 @@ type cacheConfig struct {
 // DaramjweeCache is a concrete implementation of the Cache interface.
 type DaramjweeCache struct {
 	tiers        []Store
-	logger       log.Logger
+	logger       *slog.Logger
 	runtime      backgroundRuntime
 	cacheID      string
 	config       cacheConfig

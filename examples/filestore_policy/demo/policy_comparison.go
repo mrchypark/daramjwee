@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/policy"
@@ -18,9 +17,7 @@ import (
 
 func main() {
 	// Create logger
-	logger := log.NewLogfmtLogger(log.NewSyncWriter(os.Stderr))
-	logger = level.NewFilter(logger, level.AllowInfo())
-	logger = log.With(logger, "ts", log.DefaultTimestampUTC)
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	fmt.Println("🔍 FileStore Policy Comparison Demo")
 	fmt.Println("===================================")
@@ -79,7 +76,7 @@ type TestResult struct {
 	FinalFiles   map[string]bool
 }
 
-func testPolicy(logger log.Logger, policyName string, pol daramjwee.EvictionPolicy) TestResult {
+func testPolicy(logger *slog.Logger, policyName string, pol daramjwee.EvictionPolicy) TestResult {
 	// Create temporary directory
 	tempDir, err := os.MkdirTemp("", fmt.Sprintf("policy-demo-%s-*", strings.ToLower(policyName)))
 	if err != nil {

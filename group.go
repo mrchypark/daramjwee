@@ -2,12 +2,10 @@ package daramjwee
 
 import (
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 
 	"github.com/mrchypark/daramjwee/internal/runtime"
 )
@@ -19,7 +17,7 @@ type CacheGroup interface {
 }
 
 type cacheGroup struct {
-	logger log.Logger
+	logger *slog.Logger
 	cfg    GroupConfig
 	rt     runtime.Runtime
 
@@ -35,9 +33,9 @@ type cacheGroup struct {
 var _ CacheGroup = (*cacheGroup)(nil)
 
 // NewGroup constructs a CacheGroup with a shared bounded runtime.
-func NewGroup(logger log.Logger, opts ...GroupOption) (CacheGroup, error) {
+func NewGroup(logger *slog.Logger, opts ...GroupOption) (CacheGroup, error) {
 	if logger == nil {
-		logger = log.NewNopLogger()
+		logger = slog.New(slog.DiscardHandler)
 	}
 
 	cfg := GroupConfig{
@@ -166,7 +164,7 @@ func (g *cacheGroup) Close() {
 
 		if g.rt != nil {
 			if err := g.rt.Shutdown(g.cfg.CloseTimeout); err != nil {
-				_ = level.Warn(g.logger).Log("msg", "cache group shutdown failed", "err", err)
+				g.logger.Warn("cache group shutdown failed", "err", err)
 			}
 		}
 

@@ -10,8 +10,10 @@ import (
 	"time"
 	"unsafe"
 
+	"log/slog"
+
 	"cloud.google.com/go/storage"
-	"github.com/go-kit/log"
+	kitlog "github.com/go-kit/log"
 	"github.com/thanos-io/objstore/providers/gcs"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
@@ -28,8 +30,7 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
-	logger := log.NewLogfmtLogger(log.NewSyncWriter(os.Stderr))
-	logger = log.With(logger, "ts", log.DefaultTimestampUTC, "caller", log.DefaultCaller, "example", "file_objstore_gcs_vind")
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	cfg, err := loadExampleConfig(os.Getenv)
 	if err != nil {
@@ -47,7 +48,7 @@ func main() {
 	if err != nil {
 		fatal(logger, "build GCS objectstore config", err)
 	}
-	bucket, err := gcs.NewBucketWithConfig(ctx, logger, bucketCfg, "daramjwee", func(rt http.RoundTripper) http.RoundTripper {
+	bucket, err := gcs.NewBucketWithConfig(ctx, kitlog.NewNopLogger(), bucketCfg, "daramjwee", func(rt http.RoundTripper) http.RoundTripper {
 		return &loggingRoundTripper{next: rt}
 	})
 	if err != nil {
@@ -60,7 +61,7 @@ func main() {
 	if err != nil {
 		fatal(logger, "run ordered-tier scenario", err)
 	}
-	_ = logger.Log("level", "info", "msg", "verification summary", "tier0_dir", summary.Tier0Dir, "tier1_workspace", summary.Tier1Workspace)
+	logger.Info("verification summary", "tier0_dir", summary.Tier0Dir, "tier1_workspace", summary.Tier1Workspace)
 }
 
 func loadExampleConfig(getenv func(string) string) (exampleConfig, error) {
@@ -174,8 +175,8 @@ func getenvDefault(getenv func(string) string, key string, fallback string) stri
 	return fallback
 }
 
-func fatal(logger log.Logger, msg string, err error) {
-	_ = logger.Log("level", "error", "msg", msg, "err", err)
+func fatal(logger *slog.Logger, msg string, err error) {
+	logger.Error(msg, "err", err)
 	os.Exit(1)
 }
 
@@ -184,15 +185,14 @@ type loggingRoundTripper struct {
 }
 
 func (l *loggingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	logger := log.NewLogfmtLogger(log.NewSyncWriter(os.Stderr))
-	logger = log.With(logger, "ts", log.DefaultTimestampUTC, "caller", log.DefaultCaller, "transport", "gcs")
-	_ = logger.Log("level", "debug", "msg", "request start", "method", req.Method, "url", req.URL.String())
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logger.Debug("request start", "method", req.Method, "url", req.URL.String())
 	start := time.Now()
 	resp, err := l.next.RoundTrip(req)
 	if err != nil {
-		_ = logger.Log("level", "error", "msg", "request failed", "err", err, "duration", time.Since(start))
+		logger.Error("request failed", "err", err, "duration", time.Since(start))
 		return nil, err
 	}
-	_ = logger.Log("level", "debug", "msg", "request complete", "status", resp.Status, "duration", time.Since(start))
+	logger.Debug("request complete", "status", resp.Status, "duration", time.Since(start))
 	return resp, nil
 }

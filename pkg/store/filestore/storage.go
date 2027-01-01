@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,8 +19,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/goccy/go-json"
 
 	"github.com/mrchypark/daramjwee"
@@ -28,7 +27,7 @@ import (
 // FileStore is a disk-based implementation of the daramjwee.Store.
 type FileStore struct {
 	baseDir      string
-	logger       log.Logger
+	logger       *slog.Logger
 	lockManager  *FileLockManager
 	useCopyWrite bool // useCopyWrite, if true, uses a copy-based write strategy instead of atomic rename.
 
@@ -146,9 +145,9 @@ func WithEviction(policy daramjwee.EvictionPolicy) Option {
 
 // New creates a new FileStore.
 // It ensures the base directory exists and initializes the file locking mechanism.
-func New(dir string, logger log.Logger, opts ...Option) (*FileStore, error) {
+func New(dir string, logger *slog.Logger, opts ...Option) (*FileStore, error) {
 	if logger == nil {
-		logger = log.NewNopLogger()
+		logger = slog.New(slog.DiscardHandler)
 	}
 	dir = filepath.Clean(dir)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -298,7 +297,7 @@ func (fs *FileStore) beginStagedSet(key string, metadata *daramjwee.Metadata) (*
 
 	cleanupTemp := func() error {
 		if err := os.Remove(tmpFile.Name()); err != nil && !os.IsNotExist(err) {
-			_ = level.Warn(fs.logger).Log("msg", "failed to remove temporary file", "file", tmpFile.Name(), "err", err)
+			fs.logger.Warn("failed to remove temporary file", "file", tmpFile.Name(), "err", err)
 			return err
 		}
 		return nil
@@ -363,7 +362,7 @@ func (fs *FileStore) beginStagedSet(key string, metadata *daramjwee.Metadata) (*
 		locked = nil
 		for _, victim := range victims {
 			if err := fs.evictKey(victim); err != nil {
-				_ = level.Warn(fs.logger).Log("msg", "failed to evict file", "key", victim.key, "err", err)
+				fs.logger.Warn("failed to evict file", "key", victim.key, "err", err)
 				fs.mu.Lock()
 				if size, exists := fs.fileSizes[victim.key]; exists {
 					fs.policy.Add(victim.key, size)
@@ -372,7 +371,7 @@ func (fs *FileStore) beginStagedSet(key string, metadata *daramjwee.Metadata) (*
 			}
 		}
 		if err := fs.removeLegacyPathOnly(key); err != nil {
-			_ = level.Warn(fs.logger).Log("msg", "failed to remove legacy path after set", "key", key, "err", err)
+			fs.logger.Warn("failed to remove legacy path after set", "key", key, "err", err)
 		}
 
 		return nil
@@ -1071,7 +1070,7 @@ func (fs *FileStore) updateAfterSet(key string, newFileSize int64, generation ui
 				}
 				// If only the current key was a candidate, we can't evict it now.
 				// This means the cache might temporarily exceed capacity.
-				_ = level.Warn(fs.logger).Log("msg", "eviction failed, policy only suggested evicting the key being written", "key", key)
+				fs.logger.Warn("eviction failed, policy only suggested evicting the key being written", "key", key)
 				break
 			}
 
@@ -1126,7 +1125,7 @@ func (fs *FileStore) evictKey(victim evictionVictim) error {
 	}
 	fs.policy.Remove(key)
 	fs.mu.Unlock()
-	_ = level.Debug(fs.logger).Log("msg", "file evicted", "key", key)
+	fs.logger.Debug("file evicted", "key", key)
 
 	return nil
 }

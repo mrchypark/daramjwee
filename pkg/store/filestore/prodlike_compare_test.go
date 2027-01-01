@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/storetest"
@@ -49,7 +49,7 @@ func TestFileStoreProdLikeCompareHarness(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 
-	store, err := New(dir, log.NewNopLogger())
+	store, err := New(dir, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestFileStoreProdLikeCompareHarness(t *testing.T) {
 	}
 	writeStats.DurationMs = time.Since(writeStart).Milliseconds()
 
-	coldStore, err := New(dir, log.NewNopLogger())
+	coldStore, err := New(dir, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

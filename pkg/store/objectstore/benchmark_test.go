@@ -6,7 +6,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
@@ -60,7 +61,7 @@ func BenchmarkStore_ReadRemotePackedWarmConcurrentSameKey(b *testing.B) {
 }
 
 func benchmarkLocalPublishedStore(b *testing.B) *Store {
-	store := New(objstore.NewInMemBucket(), log.NewNopLogger(),
+	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler),
 		WithPackThreshold(1<<20),
 		WithPageSize(32<<10),
 		WithDir(b.TempDir()),
@@ -90,7 +91,7 @@ func benchmarkRemotePackedStore(b *testing.B, enableCache bool) *Store {
 		opts = append(opts, WithBlockCache(4<<20))
 	}
 
-	store := New(bucket, log.NewNopLogger(), opts...)
+	store := New(bucket, slog.New(slog.DiscardHandler), opts...)
 	store.autoFlush = false
 	writer, err := store.BeginSet(context.Background(), "bench-key", &daramjwee.Metadata{CacheTag: "bench"})
 	if err != nil {
@@ -114,7 +115,7 @@ func benchmarkRemotePackedStore(b *testing.B, enableCache bool) *Store {
 	if enableCache {
 		remoteOpts = append(remoteOpts, WithBlockCache(4<<20))
 	}
-	remote := New(bucket, log.NewNopLogger(), remoteOpts...)
+	remote := New(bucket, slog.New(slog.DiscardHandler), remoteOpts...)
 	remote.autoFlush = false
 	return remote
 }

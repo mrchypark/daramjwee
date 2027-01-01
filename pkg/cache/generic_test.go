@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 
 	"github.com/mrchypark/daramjwee"
@@ -52,7 +53,7 @@ func (statusOnlyCache) ScheduleRefresh(context.Context, string, daramjwee.Fetche
 func (statusOnlyCache) Close() {}
 
 func createTestCache() (daramjwee.Cache, error) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	memStore := memstore.New(1*1024*1024, policy.NewLRU())
 
 	return daramjwee.New(
@@ -64,7 +65,7 @@ func createTestCache() (daramjwee.Cache, error) {
 }
 
 func createZeroTTLTestCache() (daramjwee.Cache, error) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	memStore := memstore.New(1*1024*1024, policy.NewLRU())
 
 	return daramjwee.New(

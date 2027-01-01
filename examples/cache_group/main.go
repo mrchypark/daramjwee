@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/policy"
@@ -36,7 +36,7 @@ func (f simpleFetcher) Fetch(ctx context.Context, oldMetadata *daramjwee.Metadat
 
 func main() {
 	ctx := context.Background()
-	logger := log.NewLogfmtLogger(log.NewSyncWriter(os.Stderr))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	baseDir, err := os.MkdirTemp("", "daramjwee-cache-group-example-")
 	if err != nil {

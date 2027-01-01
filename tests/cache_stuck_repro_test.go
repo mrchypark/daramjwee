@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
@@ -26,12 +26,12 @@ func requireCacheStuckReproEnabled(tb testing.TB) {
 }
 
 func TestFileStore_UnconsumedMissBodyDoesNotBlockSameKeyUpdate(t *testing.T) {
-	store, err := filestore.New(t.TempDir(), log.NewNopLogger())
+	store, err := filestore.New(t.TempDir(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("new filestore: %v", err)
 	}
 	cache, err := daramjwee.New(
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		daramjwee.WithTiers(store),
 		daramjwee.WithOpTimeout(2*time.Second),
 		daramjwee.WithFillLeaseTimeout(0),
@@ -85,12 +85,12 @@ func TestFileStore_UnconsumedMissBodyDoesNotBlockSameKeyUpdate(t *testing.T) {
 }
 
 func TestFileStore_UnconsumedMissBodyDoesNotBlockHeldAndControlUpdates(t *testing.T) {
-	store, err := filestore.New(t.TempDir(), log.NewNopLogger())
+	store, err := filestore.New(t.TempDir(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("new filestore: %v", err)
 	}
 	cache, err := daramjwee.New(
-		log.NewNopLogger(),
+		slog.New(slog.DiscardHandler),
 		daramjwee.WithTiers(store),
 		daramjwee.WithOpTimeout(2*time.Second),
 		daramjwee.WithFillLeaseTimeout(0),
@@ -163,7 +163,7 @@ func TestRepro_UnconsumedMissBodyDoesNotBlockSameKeyUpdate(t *testing.T) {
 
 	hot := newMockStore()
 	diag := newReproDiagnosticLogger()
-	cache, err := daramjwee.New(diag, daramjwee.WithTiers(hot), daramjwee.WithOpTimeout(5*time.Second))
+	cache, err := daramjwee.New(diag.Logger(), daramjwee.WithTiers(hot), daramjwee.WithOpTimeout(5*time.Second))
 	if err != nil {
 		t.Fatalf("new cache: %v", err)
 	}
@@ -264,13 +264,13 @@ func FuzzRepro_UnconsumedBodyDoesNotBlockSelectedKeys(f *testing.F) {
 
 func TestRepro_AllClosedMissesPublishEveryFileStoreKey(t *testing.T) {
 	const keyCount = 256
-	store, err := filestore.New(t.TempDir(), log.NewNopLogger())
+	store, err := filestore.New(t.TempDir(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("new filestore: %v", err)
 	}
 	diag := newReproDiagnosticLogger()
 	cache, err := daramjwee.New(
-		diag,
+		diag.Logger(),
 		daramjwee.WithTiers(store),
 		daramjwee.WithWorkers(16),
 		daramjwee.WithWorkerQueue(1024),
@@ -335,7 +335,7 @@ func TestRepro_AllClosedMissesPublishEveryFileStoreKey(t *testing.T) {
 func TestRepro_AllClosedStaleRefreshesUpdateEveryFileStoreKey(t *testing.T) {
 	const keyCount = 256
 	ctx := context.Background()
-	store, err := filestore.New(t.TempDir(), log.NewNopLogger())
+	store, err := filestore.New(t.TempDir(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("new filestore: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestRepro_AllClosedStaleRefreshesUpdateEveryFileStoreKey(t *testing.T) {
 
 	diag := newReproDiagnosticLogger()
 	cache, err := daramjwee.New(
-		diag,
+		diag.Logger(),
 		daramjwee.WithTiers(store),
 		daramjwee.WithFreshness(time.Hour, time.Hour),
 		daramjwee.WithWorkers(16),
@@ -437,7 +437,7 @@ func runPatternUnclosedBodyUpdateRepro(tb testing.TB, hold []bool, wait time.Dur
 
 	hot := newMockStore()
 	diag := newReproDiagnosticLogger()
-	cache, err := daramjwee.New(diag, daramjwee.WithTiers(hot), daramjwee.WithOpTimeout(5*time.Second))
+	cache, err := daramjwee.New(diag.Logger(), daramjwee.WithTiers(hot), daramjwee.WithOpTimeout(5*time.Second))
 	if err != nil {
 		tb.Fatalf("new cache: %v", err)
 	}
@@ -579,23 +579,30 @@ func newReproDiagnosticLogger() *reproDiagnosticLogger {
 	return &reproDiagnosticLogger{start: time.Now()}
 }
 
-func (l *reproDiagnosticLogger) Log(keyvals ...any) error {
+func (l *reproDiagnosticLogger) Logger() *slog.Logger {
+	return slog.New(l)
+}
+
+func (l *reproDiagnosticLogger) Enabled(_ context.Context, _ slog.Level) bool {
+	return true
+}
+
+func (l *reproDiagnosticLogger) Handle(_ context.Context, rec slog.Record) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "+%s", time.Since(l.start).Truncate(time.Microsecond))
-	for i := 0; i < len(keyvals); i += 2 {
-		key := keyvals[i]
-		var value any = "<missing>"
-		if i+1 < len(keyvals) {
-			value = keyvals[i+1]
-		}
-		fmt.Fprintf(&b, " %v=%v", key, value)
-	}
+	fmt.Fprintf(&b, "+%s level=%s msg=%s", time.Since(l.start).Truncate(time.Microsecond), rec.Level.String(), rec.Message)
+	rec.Attrs(func(a slog.Attr) bool {
+		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value.Any())
+		return true
+	})
 	l.events = append(l.events, b.String())
 	return nil
 }
+
+func (l *reproDiagnosticLogger) WithAttrs(_ []slog.Attr) slog.Handler { return l }
+func (l *reproDiagnosticLogger) WithGroup(_ string) slog.Handler      { return l }
 
 func (l *reproDiagnosticLogger) Dump(limit int) string {
 	l.mu.Lock()

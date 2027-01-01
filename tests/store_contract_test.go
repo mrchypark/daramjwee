@@ -6,7 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
 
@@ -25,17 +26,17 @@ func storeFactories() []storeFactory {
 	return []storeFactory{
 		{name: "memstore", new: func(*testing.T) daramjwee.Store { return memstore.New(0, nil) }},
 		{name: "filestore-rename", new: func(t *testing.T) daramjwee.Store {
-			store, err := filestore.New(t.TempDir(), log.NewNopLogger())
+			store, err := filestore.New(t.TempDir(), slog.New(slog.DiscardHandler))
 			require.NoError(t, err)
 			return store
 		}},
 		{name: "filestore-copyright", new: func(t *testing.T) daramjwee.Store {
-			store, err := filestore.New(t.TempDir(), log.NewNopLogger(), filestore.WithCopyWrite())
+			store, err := filestore.New(t.TempDir(), slog.New(slog.DiscardHandler), filestore.WithCopyWrite())
 			require.NoError(t, err)
 			return store
 		}},
 		{name: "objectstore", new: func(t *testing.T) daramjwee.Store {
-			store := objectstore.New(objstore.NewInMemBucket(), log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+			store := objectstore.New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			return store
 		}},

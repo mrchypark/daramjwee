@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,9 +21,6 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
@@ -80,7 +78,7 @@ func (s contextSemaphore) release() {
 // It currently publishes immutable blob versions via internal manifest pointers.
 type Store struct {
 	bucket              objstore.Bucket
-	logger              log.Logger
+	logger              *slog.Logger
 	dataDir             string
 	prefix              string
 	gcGrace             time.Duration
@@ -134,9 +132,9 @@ var _ daramjwee.TierValidator = (*Store)(nil)
 var openCatalog = internalcatalog.Open
 
 // New creates a new object storage backend.
-func New(bucket objstore.Bucket, logger log.Logger, opts ...Option) *Store {
+func New(bucket objstore.Bucket, logger *slog.Logger, opts ...Option) *Store {
 	if logger == nil {
-		logger = log.NewNopLogger()
+		logger = slog.New(slog.DiscardHandler)
 	}
 
 	cfg := config{
@@ -256,7 +254,7 @@ func (s *Store) Close() error {
 		// Flush any pending writes.
 		if err := s.flushPending(context.Background()); err != nil {
 			s.closeErr = fmt.Errorf("objectstore: flush on close: %w", err)
-			_ = level.Warn(s.logger).Log("msg", "objectstore flush on close failed", "err", err)
+			s.logger.Warn("objectstore flush on close failed", "err", err)
 		}
 	})
 
@@ -544,7 +542,7 @@ func (s *Store) loadManifest(ctx context.Context, key string) (*manifest, error)
 	}
 	defer func() {
 		if closeErr := reader.Close(); closeErr != nil {
-			_ = level.Warn(s.logger).Log("msg", "failed to close manifest reader", "key", key, "err", closeErr)
+			s.logger.Warn("failed to close manifest reader", "key", key, "err", closeErr)
 		}
 	}()
 

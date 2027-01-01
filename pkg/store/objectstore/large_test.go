@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thanos-io/objstore"
@@ -17,7 +18,7 @@ import (
 func TestStore_PackedObjectFlushUsesPackedSegmentPath(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(32))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(32))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "packed-key", &daramjwee.Metadata{CacheTag: "small"})
@@ -42,7 +43,7 @@ func TestStore_PackedObjectFlushUsesPackedSegmentPath(t *testing.T) {
 func TestStore_LargeObjectFlushUsesDirectBlobPath(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(32))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(32))
 	store.autoFlush = false
 	body := strings.Repeat("x", 128)
 
@@ -64,7 +65,7 @@ func TestStore_LargeObjectFlushUsesDirectBlobPath(t *testing.T) {
 	require.Contains(t, checkpoint.Entries, "large-key")
 	assert.Equal(t, blobObjects[0], checkpoint.Entries["large-key"].SegmentPath)
 
-	remoteOnly := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(32))
+	remoteOnly := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(32))
 	stream, meta, err := remoteOnly.GetStream(ctx, "large-key")
 	require.NoError(t, err)
 	defer stream.Close()
@@ -78,7 +79,7 @@ func TestStore_LargeObjectFlushUsesDirectBlobPath(t *testing.T) {
 func TestStore_LargeObjectAbortLeavesNoVisibleEntry(t *testing.T) {
 	ctx := context.Background()
 	bucket := objstore.NewInMemBucket()
-	store := New(bucket, log.NewNopLogger(), WithDir(t.TempDir()), WithPackThreshold(32))
+	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(32))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "large-abort", &daramjwee.Metadata{CacheTag: "large"})

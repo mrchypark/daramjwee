@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/cache"
@@ -54,13 +54,13 @@ func main() {
 	defer os.RemoveAll(baseDir)
 
 	// Setup logger
-	logger := log.NewLogfmtLogger(log.NewSyncWriter(os.Stderr))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	// Create stores
 	memStore := memstore.New(1*1024*1024, policy.NewLRU()) // 1MB memory cache
 	fileStore, err := filestore.New(baseDir, logger)
 	if err != nil {
-		logger.Log("msg", "Failed to create filestore", "err", err)
+		logger.Info("Failed to create filestore", "err", err)
 		os.Exit(1)
 	}
 
@@ -72,7 +72,7 @@ func main() {
 		daramjwee.WithCloseTimeout(5*time.Second),
 	)
 	if err != nil {
-		logger.Log("msg", "Failed to create cache", "err", err)
+		logger.Info("Failed to create cache", "err", err)
 		os.Exit(1)
 	}
 	defer baseCache.Close()

@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/mrchypark/daramjwee/internal/runtime"
@@ -16,7 +17,7 @@ import (
 
 func newTestManager(t *testing.T) *worker.Manager {
 	t.Helper()
-	m, err := worker.NewManager("pool", log.NewNopLogger(), 1, 1, time.Second)
+	m, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, time.Second)
 	require.NoError(t, err)
 	return m
 }
@@ -47,7 +48,7 @@ func TestStandaloneRuntime_CloseCacheWaitsForJobCompletion(t *testing.T) {
 }
 
 func TestGroupRuntime_QueueIsolationAndLimitEnforcement(t *testing.T) {
-	rt := runtime.NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := runtime.NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", CacheRuntimeConfig{Weight: 1, QueueLimit: 1}))
 	require.NoError(t, rt.Register("cache-b", CacheRuntimeConfig{Weight: 1, QueueLimit: 1}))
@@ -83,7 +84,7 @@ func TestGroupRuntime_QueueIsolationAndLimitEnforcement(t *testing.T) {
 }
 
 func TestGroupRuntime_WeightedDequeueProgress(t *testing.T) {
-	rt := runtime.NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := runtime.NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	require.NoError(t, rt.Register("cache-a", CacheRuntimeConfig{Weight: 2, QueueLimit: 8}))
 	require.NoError(t, rt.Register("cache-b", CacheRuntimeConfig{Weight: 1, QueueLimit: 8}))
@@ -121,7 +122,7 @@ func TestGroupRuntime_WeightedDequeueProgress(t *testing.T) {
 }
 
 func TestGroupRuntime_CloseCacheWaitsForDequeuedJobReservation(t *testing.T) {
-	rt := runtime.NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := runtime.NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	const cacheID = "cache-race"
 	require.NoError(t, rt.Register(cacheID, CacheRuntimeConfig{Weight: 1, QueueLimit: 4}))
@@ -155,7 +156,7 @@ func TestGroupRuntime_CloseCacheWaitsForDequeuedJobReservation(t *testing.T) {
 }
 
 func TestGroupRuntime_CloseCacheDiscardsQueuedJobs(t *testing.T) {
-	rt := runtime.NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := runtime.NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	const cacheID = "cache-drop-cleanup"
 	require.NoError(t, rt.Register(cacheID, CacheRuntimeConfig{Weight: 1, QueueLimit: 2}))
@@ -197,7 +198,7 @@ func TestGroupRuntime_CloseCacheDiscardsQueuedJobs(t *testing.T) {
 }
 
 func TestGroupRuntime_CloseCache_IdempotentWhileJobActive(t *testing.T) {
-	rt := runtime.NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := runtime.NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	const cacheID = "cache-repeat-close"
 	require.NoError(t, rt.Register(cacheID, CacheRuntimeConfig{Weight: 1, QueueLimit: 4}))
@@ -239,7 +240,7 @@ func TestGroupRuntime_CloseCache_IdempotentWhileJobActive(t *testing.T) {
 }
 
 func TestGroupRuntime_RecoversPanickingJobAndContinues(t *testing.T) {
-	rt := runtime.NewGroup(log.NewNopLogger(), 1, time.Second)
+	rt := runtime.NewGroup(slog.New(slog.DiscardHandler), 1, time.Second)
 
 	const cacheID = "cache-panic"
 	require.NoError(t, rt.Register(cacheID, CacheRuntimeConfig{Weight: 1, QueueLimit: 4}))

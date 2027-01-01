@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/mrchypark/daramjwee/internal/runtime"
@@ -84,7 +85,7 @@ func TestCacheStopsAtUncertainHigherTier(t *testing.T) {
 	lower := &uncertainTestStore{}
 	cache := &DaramjweeCache{
 		tiers:  []Store{&uncertainTestStore{err: ErrReadStateUncertain}, lower},
-		logger: log.NewNopLogger(),
+		logger: slog.New(slog.DiscardHandler),
 		config: cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
 	}
 
@@ -98,7 +99,7 @@ func TestCacheStopsWhenHigherTierCancelsRequestContext(t *testing.T) {
 	lower := &uncertainTestStore{}
 	cache := &DaramjweeCache{
 		tiers:  []Store{&cancelingTestStore{cancel: cancel}, lower},
-		logger: log.NewNopLogger(),
+		logger: slog.New(slog.DiscardHandler),
 		config: cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
 	}
 
@@ -297,11 +298,11 @@ func TestMissKeepsFetcherMetadataUnchangedWhileReturningAndStoringFreshCachedAt(
 
 func TestRefreshKeepsFetcherMetadataUnchangedWhileStoringFreshCachedAt(t *testing.T) {
 	store := newMetadataOwnershipStore()
-	manager, err := worker.NewManager("pool", log.NewNopLogger(), 1, 1, time.Second)
+	manager, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, time.Second)
 	require.NoError(t, err)
 	cache := &DaramjweeCache{
 		tiers:   []Store{store},
-		logger:  log.NewNopLogger(),
+		logger:  slog.New(slog.DiscardHandler),
 		runtime: runtime.NewStandalone(manager),
 		cacheID: "metadata-ownership-refresh",
 		config:  cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
@@ -372,7 +373,7 @@ func TestPublicSetAndMissDoNotRaceOnSharedMetadata(t *testing.T) {
 func newMetadataOwnershipCache(store Store) *DaramjweeCache {
 	return &DaramjweeCache{
 		tiers:  []Store{store},
-		logger: log.NewNopLogger(),
+		logger: slog.New(slog.DiscardHandler),
 		config: cacheConfig{opTimeout: 5 * time.Second, closeTimeout: time.Second},
 	}
 }

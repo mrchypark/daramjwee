@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
+	"log/slog"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -137,14 +138,14 @@ func TestSchedulePersistFromTop_InvalidationCleanupUsesFreshContext(t *testing.T
 	}
 	dest := newPersistDestinationStore(80 * time.Millisecond)
 
-	workerManager, err := worker.NewManager("pool", log.NewNopLogger(), 1, 1, 20*time.Millisecond)
+	workerManager, err := worker.NewManager("pool", slog.New(slog.DiscardHandler), 1, 1, 20*time.Millisecond)
 	require.NoError(t, err)
 
 	cache := &DaramjweeCache{
 		tiers:   []Store{src},
 		runtime: runtime.NewStandalone(workerManager),
 		cacheID: "persist-cleanup",
-		logger:  log.NewNopLogger(),
+		logger:  slog.New(slog.DiscardHandler),
 		config: cacheConfig{
 			opTimeout:    time.Second,
 			closeTimeout: time.Second,
