@@ -6,8 +6,8 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.18.1
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.6.1
 	github.com/go-kit/log v0.2.1
-	github.com/mrchypark/daramjwee v0.18.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.18.0
+	github.com/mrchypark/daramjwee v0.19.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.19.0
 	github.com/stretchr/testify v1.12.1
 	github.com/thanos-io/objstore v0.0.0-20261217161244-1bfee7d095b3
 )

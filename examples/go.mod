@@ -6,8 +6,8 @@ require (
 	cloud.google.com/go/storage v1.72.0
 	github.com/go-kit/log v0.2.1
 	github.com/minio/minio-go/v7 v7.4.1
-	github.com/mrchypark/daramjwee v0.18.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.18.0
+	github.com/mrchypark/daramjwee v0.19.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.19.0
 	github.com/thanos-io/objstore v0.0.0-20261217161244-1bfee7d095b3
 	google.golang.org/api v0.319.0
 )
