@@ -6,6 +6,8 @@ The bucket must support both `objstore.IfNotExists` and `objstore.IfMatch` uploa
 
 Upgrades to the conditional-publication format are stop-the-world: stop every older writer for a prefix before starting the new version, and do not downgrade a data directory after the new version opens it. For overlapping rollout, use a fresh `WithPrefix(...)`; older binaries use unconditional entry writes and cannot safely share a prefix with this protocol.
 
+> **Breaking Change (`v0.18.0`):** Shard routing (`segments/<shard>/...`, `checkpoints/<shard>/latest.json`) switched from `zeebo/xxh3` to Go standard library `crypto/sha256` (`sum[0]`). Existing remote prefixes and local `dataDir` workspaces written by `v0.17.x` or earlier are **not backward-compatible**. When upgrading to `v0.18.0`, use a fresh `WithPrefix(...)` (or clear the existing prefix and local `dataDir`).
+
 It fits into the same ordered-tier API as the other backends:
 
 ```go

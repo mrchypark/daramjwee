@@ -1,14 +1,14 @@
 package shard
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"path"
-
-	"github.com/zeebo/xxh3"
 )
 
 func ForKey(key string) string {
-	return fmt.Sprintf("%02x", xxh3.HashString(key)%256)
+	sum := sha256.Sum256([]byte(key))
+	return fmt.Sprintf("%02x", sum[0])
 }
 
 func SegmentObjectPath(prefix, shardID, segmentID string) string {

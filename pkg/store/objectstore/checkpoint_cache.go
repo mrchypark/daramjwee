@@ -1,10 +1,9 @@
 package objectstore
 
 import (
+	"hash/maphash"
 	"sync"
 	"time"
-
-	"github.com/zeebo/xxh3"
 )
 
 const (
@@ -15,11 +14,12 @@ const (
 type checkpointCache struct {
 	*ttlCache[*checkpoint]
 	mu     sync.Mutex
+	seed   maphash.Seed
 	epochs [checkpointEpochStripes]uint64
 }
 
-func checkpointEpochSlot(key string) uint64 {
-	return xxh3.HashString(key) & (checkpointEpochStripes - 1)
+func (c *checkpointCache) epochSlot(key string) uint64 {
+	return maphash.String(c.seed, key) & (checkpointEpochStripes - 1)
 }
 
 func newCheckpointCache(maxBytes int64, ttl time.Duration, now func() time.Time) *checkpointCache {
@@ -30,7 +30,7 @@ func newCheckpointCache(maxBytes int64, ttl time.Duration, now func() time.Time)
 	if cache == nil {
 		return nil
 	}
-	return &checkpointCache{ttlCache: cache}
+	return &checkpointCache{ttlCache: cache, seed: maphash.MakeSeed()}
 }
 
 func (c *checkpointCache) Get(key string) (*checkpoint, bool) {
@@ -65,7 +65,7 @@ func (c *checkpointCache) SetEntry(key string, entry *checkpointEntry, sizeBytes
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.epochs[checkpointEpochSlot(key)]++
+	c.epochs[c.epochSlot(key)]++
 	c.setEntry(key, entry, sizeBytes)
 }
 
@@ -75,7 +75,7 @@ func (c *checkpointCache) entryReadEpoch(key string) uint64 {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.epochs[checkpointEpochSlot(key)]
+	return c.epochs[c.epochSlot(key)]
 }
 
 func (c *checkpointCache) setEntryIfEpoch(key string, entry *checkpointEntry, sizeBytes int64, epoch uint64) {
@@ -84,7 +84,7 @@ func (c *checkpointCache) setEntryIfEpoch(key string, entry *checkpointEntry, si
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	slot := checkpointEpochSlot(key)
+	slot := c.epochSlot(key)
 	if c.epochs[slot] != epoch {
 		return
 	}

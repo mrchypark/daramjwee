@@ -6,8 +6,8 @@ require (
 	cloud.google.com/go/storage v1.72.0
 	github.com/go-kit/log v0.2.1
 	github.com/minio/minio-go/v7 v7.4.1
-	github.com/mrchypark/daramjwee v0.17.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.17.0
+	github.com/mrchypark/daramjwee v0.18.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.18.0
 	github.com/thanos-io/objstore v0.0.0-20261217161244-1bfee7d095b3
 	google.golang.org/api v0.319.0
 )
@@ -80,7 +80,6 @@ require (
 	github.com/minio/md5-simd v1.1.2 // indirect
 	github.com/mitchellh/mapstructure v1.5.0 // indirect
 	github.com/mozillazg/go-httpheader v0.2.1 // indirect
-	github.com/mrchypark/daramjwee/pkg/store/adapter v0.17.0
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/mwitkow/go-conntrack v0.0.0-20190716064945-2f068394615f // indirect
 	github.com/ncw/swift v1.0.53 // indirect

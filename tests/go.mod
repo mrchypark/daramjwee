@@ -3,8 +3,8 @@ module github.com/mrchypark/daramjwee/tests
 go 1.26.1
 
 require (
-	github.com/mrchypark/daramjwee v0.17.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.17.0
+	github.com/mrchypark/daramjwee v0.18.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.18.0
 	github.com/stretchr/testify v1.12.1
 	github.com/thanos-io/objstore v0.0.0-20261217161244-1bfee7d095b3
 )
@@ -25,7 +25,6 @@ require (
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.75.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
-	github.com/zeebo/xxh3 v1.2.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
