@@ -261,7 +261,7 @@ Run only the current `objectstore + Azurite` harness:
 ```bash
 DJ_RUN_PRODLIKE_COMPARE=1 \
 DJ_AZURITE_CONNECTION_STRING="DefaultEndpointsProtocol=https;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=https://127.0.0.1:10000/devstoreaccount1;" \
-go test ./pkg/store/objectstore -run TestObjstoreProdLikeCompareHarness -count=1 -v
+(cd tests && go test . -run TestObjstoreProdLikeCompareHarness -count=1 -v)
 ```
 
 This emits a single JSON line prefixed with `DJ_PRODLIKE_COMPARE=`.

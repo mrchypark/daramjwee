@@ -137,8 +137,8 @@ echo "== current filestore =="
 
 echo "== current objectstore (azurite) =="
 (
-  cd "${ROOT_DIR}"
-  go test ./pkg/store/objectstore -run TestObjstoreProdLikeCompareHarness -count=1 -v | tee "${LOG_DIR}/current-objectstore-azure.log"
+  cd "${ROOT_DIR}/tests"
+  go test . -run TestObjstoreProdLikeCompareHarness -count=1 -v | tee "${LOG_DIR}/current-objectstore-azure.log"
 )
 
 echo "== v0.3.10 filestore =="

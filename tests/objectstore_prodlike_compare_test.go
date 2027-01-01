@@ -1,19 +1,19 @@
-package objectstore
+package daramjwee_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"log/slog"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
@@ -23,6 +23,7 @@ import (
 	azureprovider "github.com/thanos-io/objstore/providers/azure"
 
 	"github.com/mrchypark/daramjwee"
+	"github.com/mrchypark/daramjwee/pkg/store/objectstore"
 	"github.com/mrchypark/daramjwee/pkg/store/storetest"
 )
 
@@ -85,15 +86,14 @@ func TestObjstoreProdLikeCompareHarness(t *testing.T) {
 	})
 
 	writeDir := t.TempDir()
-	store := New(bucket, slog.New(slog.DiscardHandler),
-		WithDir(writeDir),
-		WithPackThreshold(packedThreshold),
-		WithPageSize(pageSize),
-		WithBlockCache(blockCacheBytes),
-		WithCheckpointCache(checkpointCacheBytes),
-		WithCheckpointTTL(checkpointCacheTTL),
+	store := objectstore.New(bucket, slog.New(slog.DiscardHandler),
+		objectstore.WithDir(writeDir),
+		objectstore.WithPackThreshold(packedThreshold),
+		objectstore.WithPageSize(pageSize),
+		objectstore.WithBlockCache(blockCacheBytes),
+		objectstore.WithCheckpointCache(checkpointCacheBytes),
+		objectstore.WithCheckpointTTL(checkpointCacheTTL),
 	)
-	store.autoFlush = false
 
 	writeStart := time.Now()
 	for _, item := range items {
@@ -108,22 +108,26 @@ func TestObjstoreProdLikeCompareHarness(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.flushPending(ctx); err != nil {
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	writeStats := bucket.snapshot()
 	writeStats.DurationMs = time.Since(writeStart).Milliseconds()
 	bucket.reset()
 
-	coldStore := New(bucket, slog.New(slog.DiscardHandler),
-		WithDir(t.TempDir()),
-		WithPackThreshold(packedThreshold),
-		WithPageSize(pageSize),
-		WithBlockCache(blockCacheBytes),
-		WithCheckpointCache(checkpointCacheBytes),
-		WithCheckpointTTL(checkpointCacheTTL),
+	coldStore := objectstore.New(bucket, slog.New(slog.DiscardHandler),
+		objectstore.WithDir(t.TempDir()),
+		objectstore.WithPackThreshold(packedThreshold),
+		objectstore.WithPageSize(pageSize),
+		objectstore.WithBlockCache(blockCacheBytes),
+		objectstore.WithCheckpointCache(checkpointCacheBytes),
+		objectstore.WithCheckpointTTL(checkpointCacheTTL),
 	)
-	coldStore.autoFlush = false
+	t.Cleanup(func() {
+		if err := coldStore.Close(); err != nil {
+			t.Logf("failed to close cold store: %v", err)
+		}
+	})
 
 	coldStart := time.Now()
 	readAllObjectstoreItems(t, ctx, coldStore, bucket, items)
@@ -160,7 +164,7 @@ func TestObjstoreProdLikeCompareHarness(t *testing.T) {
 	fmt.Printf("DJ_PRODLIKE_COMPARE=%s\n", payload)
 }
 
-func readAllObjectstoreItems(t *testing.T, ctx context.Context, store *Store, bucket *recordingBucket, items []storetest.ProdLikeWorkloadItem) {
+func readAllObjectstoreItems(t *testing.T, ctx context.Context, store *objectstore.Store, bucket *recordingBucket, items []storetest.ProdLikeWorkloadItem) {
 	t.Helper()
 
 	for _, item := range items {
@@ -374,7 +378,8 @@ func (r *countingReader) Read(p []byte) (int, error) {
 func countUniqueShards(items []storetest.ProdLikeWorkloadItem) int {
 	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
-		seen[shardForKey(item.Key)] = struct{}{}
+		sum := sha256.Sum256([]byte(item.Key))
+		seen[fmt.Sprintf("%02x", sum[0])] = struct{}{}
 	}
 	return len(seen)
 }
