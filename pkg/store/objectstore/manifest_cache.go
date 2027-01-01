@@ -3,7 +3,7 @@ package objectstore
 import (
 	"time"
 
-	"github.com/goccy/go-json"
+	"encoding/json"
 
 	"github.com/mrchypark/daramjwee"
 )

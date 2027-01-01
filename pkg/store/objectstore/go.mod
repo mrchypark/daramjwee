@@ -3,7 +3,6 @@ module github.com/mrchypark/daramjwee/pkg/store/objectstore
 go 1.26.1
 
 require (
-	github.com/goccy/go-json v0.12.0
 	github.com/mrchypark/daramjwee v0.18.0
 	github.com/stretchr/testify v1.12.1
 	github.com/thanos-io/objstore v0.0.0-20261217161244-1bfee7d095b3

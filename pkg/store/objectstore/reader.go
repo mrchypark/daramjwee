@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/goccy/go-json"
+	"encoding/json"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/blockcache"
