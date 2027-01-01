@@ -1029,6 +1029,9 @@ func TestStore_FlushUpdatePostRenameFailurePreservesPreviousSegment(t *testing.T
 
 func failCatalogAfterCommit(store *Store) {
 	updateCatalog := store.updateCatalog
+	if updateCatalog == nil {
+		updateCatalog = store.catalog.Update
+	}
 	store.updateCatalog = func(key string, fn func(localCatalogEntry, bool) (localCatalogEntry, bool)) (bool, error) {
 		committed, err := updateCatalog(key, fn)
 		if err != nil || !committed {

@@ -278,9 +278,12 @@ func (w *memStoreSink) Commit(ctx context.Context) error {
 				break
 			}
 
+			previouslySkipped := skippedSelf
 			var actuallyEvicted bool
+			var sawSelf bool
 			for _, keyToEvict := range keysToEvict {
 				if keyToEvict == w.key {
+					sawSelf = true
 					skippedSelf = true
 					continue
 				}
@@ -292,11 +295,8 @@ func (w *memStoreSink) Commit(ctx context.Context) error {
 				}
 			}
 
-			if !actuallyEvicted && !skippedSelf {
-				// If the policy keeps returning non-existent keys, break to prevent infinite loop.
-				break
-			}
-			if !actuallyEvicted && len(ms.data) <= 1 {
+			if !actuallyEvicted && (!sawSelf || previouslySkipped || len(ms.data) <= 1) {
+				// If the policy made no progress (non-existent keys or repeated self-evict), break.
 				break
 			}
 		}

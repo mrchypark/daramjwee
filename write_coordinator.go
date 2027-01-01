@@ -1,6 +1,7 @@
 package daramjwee
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"sync"
@@ -10,9 +11,65 @@ import (
 
 var ErrTopWriteInvalidated = errors.New("daramjwee: top-tier write invalidated")
 
+const maxEvictedGenerations = 65536
+
+type evictedGenEntry struct {
+	key string
+	gen uint64
+}
+
 type topWriteManager struct {
-	coords   sync.Map
-	writeSeq atomic.Uint64
+	coords       sync.Map
+	hasEvicted   atomic.Bool
+	evictedMu    sync.RWMutex
+	evicted      map[string]*list.Element
+	evictedOrder *list.List
+}
+
+func (m *topWriteManager) evictedGeneration(key string) uint64 {
+	if !m.hasEvicted.Load() {
+		return 0
+	}
+	m.evictedMu.RLock()
+	elem, ok := m.evicted[key]
+	var gen uint64
+	if ok {
+		if entry, valid := elem.Value.(evictedGenEntry); valid {
+			gen = entry.gen
+		}
+	}
+	m.evictedMu.RUnlock()
+	return gen
+}
+
+func (m *topWriteManager) recordEvictedGeneration(key string, gen uint64) {
+	if gen == 0 {
+		return
+	}
+	m.evictedMu.Lock()
+	defer m.evictedMu.Unlock()
+	if m.evicted == nil {
+		m.evicted = make(map[string]*list.Element)
+		m.evictedOrder = list.New()
+	}
+	if elem, ok := m.evicted[key]; ok {
+		if existing, valid := elem.Value.(evictedGenEntry); !valid || gen > existing.gen {
+			elem.Value = evictedGenEntry{key: key, gen: gen}
+		}
+		m.evictedOrder.MoveToBack(elem)
+		return
+	}
+	if m.evictedOrder.Len() >= maxEvictedGenerations {
+		if front := m.evictedOrder.Front(); front != nil {
+			m.evictedOrder.Remove(front)
+			if evicted, valid := front.Value.(evictedGenEntry); valid {
+				delete(m.evicted, evicted.key)
+			}
+		}
+	}
+	elem := m.evictedOrder.PushBack(evictedGenEntry{key: key, gen: gen})
+	m.evicted[key] = elem
+	m.hasEvicted.Store(true)
 }
 
 type fanoutWriteManager struct {
@@ -61,7 +118,7 @@ func (m *topWriteManager) coordinator(key string) *writeCoordinator {
 			return coord
 		}
 
-		seq := m.writeSeq.Load()
+		seq := m.evictedGeneration(key)
 		coord := &writeCoordinator{
 			manager:        m,
 			key:            key,
@@ -105,6 +162,9 @@ func (c *writeCoordinator) releaseReference() {
 		panic("daramjwee: released top-write coordinator too many times")
 	}
 	if c.references == 0 {
+		if committed := c.committedGeneration.Load(); committed > 0 {
+			c.manager.recordEvictedGeneration(c.key, committed)
+		}
 		c.manager.coords.CompareAndDelete(c.key, c)
 	}
 }
@@ -211,13 +271,13 @@ func (m *topWriteManager) currentGeneration(key string) *topWriteGeneration {
 }
 
 // snapshotGeneration returns a non-creating generation snapshot for key.
-// coord is nil when no write coordinator has ever existed for the key, in
-// which case the effective generation is 0. Callers that need a live
-// reference must retain the coordinator via retainReference.
+// coord is nil when no write coordinator currently exists for the key, in
+// which case the effective generation is the key's last evicted generation.
+// Callers that need a live reference must retain the coordinator via retainReference.
 func (m *topWriteManager) snapshotGeneration(key string) (*writeCoordinator, uint64) {
 	value, ok := m.coords.Load(key)
 	if !ok {
-		return nil, m.writeSeq.Load()
+		return nil, m.evictedGeneration(key)
 	}
 	coord, _ := value.(*writeCoordinator)
 	return coord, coord.committedGeneration.Load()
@@ -268,18 +328,17 @@ func (c *writeCoordinator) reserveGenerationLocked() uint64 {
 	return generation
 }
 
+func (c *writeCoordinator) commitGenerationLocked(generation uint64) {
+	if c.committedGeneration.Load() < generation {
+		c.committedGeneration.Store(generation)
+	}
+	committed := c.committedGeneration.Load()
+	c.pruneReservationsThroughLocked(committed)
+}
+
 func (c *writeCoordinator) advanceCommittedLocked() {
 	generation := c.reserveGenerationLocked()
-	if c.manager != nil {
-		if global := c.manager.writeSeq.Add(1); global > generation {
-			generation = global
-			if c.nextGeneration < generation {
-				c.nextGeneration = generation
-			}
-		}
-	}
-	c.committedGeneration.Store(generation)
-	c.pruneReservationsThroughLocked(generation)
+	c.commitGenerationLocked(generation)
 }
 
 func (c *writeCoordinator) removeReservationLocked(generation uint64) {

@@ -59,7 +59,7 @@ var (
 const (
 	encodedKeyPrefix      = "b64_"
 	hashedKeyPrefix       = "sha256_"
-	maxEncodedKeyFilename = 200
+	maxEncodedKeyFilename = 255
 	encodedKeyDir         = "__encoded__"
 )
 
@@ -1050,6 +1050,7 @@ func (fs *FileStore) updateAfterSet(key string, newFileSize int64, generation ui
 				break
 			}
 			// Keep the entry that this commit just published.
+			previouslySkipped := skippedSelf
 			var filteredCandidates []string
 			sawSelf := false
 			for _, candidate := range candidates {
@@ -1065,7 +1066,7 @@ func (fs *FileStore) updateAfterSet(key string, newFileSize int64, generation ui
 			}
 
 			if len(filteredCandidates) == 0 {
-				if sawSelf && len(fs.fileSizes)-len(scheduled) > 1 {
+				if sawSelf && !previouslySkipped && len(fs.fileSizes)-len(scheduled) > 1 {
 					continue
 				}
 				// If only the current key was a candidate, we can't evict it now.
@@ -1133,7 +1134,7 @@ func (fs *FileStore) evictKey(victim evictionVictim) error {
 func (fs *FileStore) removeLegacyPathOnly(key string) error {
 	legacyPath := fs.legacyDataPath(key)
 	currentPath := fs.toDataPath(key)
-	if legacyPath == currentPath {
+	if legacyPath == currentPath || hasOversizedPathComponent(legacyPath, fs.baseDir) {
 		return nil
 	}
 

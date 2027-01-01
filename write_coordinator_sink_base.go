@@ -68,10 +68,7 @@ func closeCore(
 	// Phase 4: Advance generation on success (if applicable)
 	if p.advanceGen {
 		p.coord.stateMu.Lock()
-		if p.coord.committedGeneration.Load() < p.generation {
-			p.coord.committedGeneration.Store(p.generation)
-		}
-		p.coord.pruneReservationsThroughLocked(p.coord.committedGeneration.Load())
+		p.coord.commitGenerationLocked(p.generation)
 		p.coord.stateMu.Unlock()
 	}
 

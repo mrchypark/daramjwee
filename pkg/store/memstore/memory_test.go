@@ -826,3 +826,22 @@ func TestMemStore_DoesNotSelfEvictWrittenItem(t *testing.T) {
 	assert.Equal(t, "0123456789ABCDE", string(got))
 	assert.Equal(t, int64(15), store.currentSize)
 }
+
+func TestMemStore_EvictionTerminatesWhenPolicyReturnsSelfThenNonExistentKey(t *testing.T) {
+	ctx := context.Background()
+	p := newMockPolicy()
+	p.setKeysToEvict("b", "ghost", "ghost")
+	store := New(10, p)
+
+	w1, err := store.BeginSet(ctx, "a", &daramjwee.Metadata{CacheTag: "v1"})
+	require.NoError(t, err)
+	_, err = w1.Write([]byte("123456"))
+	require.NoError(t, err)
+	require.NoError(t, w1.Close())
+
+	w2, err := store.BeginSet(ctx, "b", &daramjwee.Metadata{CacheTag: "v2"})
+	require.NoError(t, err)
+	_, err = w2.Write([]byte("abcdef"))
+	require.NoError(t, err)
+	require.NoError(t, w2.Close())
+}

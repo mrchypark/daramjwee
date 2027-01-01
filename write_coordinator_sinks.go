@@ -141,10 +141,7 @@ func (s *coordinatedStagedTopWriteSink) Close() error {
 		}
 
 		s.coord.stateMu.Lock()
-		if s.coord.committedGeneration.Load() < s.generation {
-			s.coord.committedGeneration.Store(s.generation)
-		}
-		s.coord.pruneReservationsThroughLocked(s.coord.committedGeneration.Load())
+		s.coord.commitGenerationLocked(s.generation)
 		s.coord.stateMu.Unlock()
 
 		s.coord.stateMu.Lock()

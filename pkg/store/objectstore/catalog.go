@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 
 	internalcatalog "github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/catalog"
 )
@@ -154,10 +153,13 @@ func (s *Store) publishLocalEntry(key string, entry localCatalogEntry) (bool, er
 }
 
 func (s *Store) updateLocalEntry(key string, fn func(localCatalogEntry, bool) (localCatalogEntry, bool)) (bool, error) {
-	if s.updateCatalog == nil {
+	if s.updateCatalog != nil {
+		return s.updateCatalog(key, fn)
+	}
+	if s.catalog == nil {
 		return true, nil
 	}
-	return s.updateCatalog(key, fn)
+	return s.catalog.Update(key, fn)
 }
 
 func (s *Store) updateLocalEntriesAndPlansIf(expected, updates map[string]localCatalogEntry, planUpdates map[string]uploadPlan, planDeletes []string) (bool, error) {
@@ -167,25 +169,53 @@ func (s *Store) updateLocalEntriesAndPlansIf(expected, updates map[string]localC
 	return s.updateCatalogState(expected, updates, planUpdates, planDeletes)
 }
 
-func (s *Store) canBatchCatalogUpdate() bool {
-	if s.catalog == nil || s.updateCatalog == nil {
-		return false
+func (s *Store) updateEntriesBatch(keys []string, mutate func(key string, current localCatalogEntry, exists bool) (next localCatalogEntry, keep bool)) error {
+	if s.catalog == nil || len(keys) == 0 {
+		return nil
 	}
-	return reflect.ValueOf(s.updateCatalog).Pointer() == s.defaultUpdateCatalogPtr
+	if s.updateCatalog == nil {
+		_, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
+			for _, key := range keys {
+				current, exists := ed.Get(key)
+				next, keep := mutate(key, current, exists)
+				if !keep {
+					ed.Delete(key)
+				} else {
+					ed.Set(key, next)
+				}
+			}
+		})
+		return err
+	}
+	for _, key := range keys {
+		if _, err := s.updateLocalEntry(key, func(current localCatalogEntry, exists bool) (localCatalogEntry, bool) {
+			return mutate(key, current, exists)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) commitFlushUpdates(expectedEntries, updates map[string]localCatalogEntry) error {
 	if s.catalog == nil || len(updates) == 0 {
 		return nil
 	}
-	if s.canBatchCatalogUpdate() {
+	keys := make([]string, 0, len(updates))
+	for key := range updates {
+		if _, ok := expectedEntries[key]; ok {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	if s.updateCatalog == nil {
 		var reclaimSegments []string
 		committed, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
-			for key, next := range updates {
-				expected, ok := expectedEntries[key]
-				if !ok {
-					continue
-				}
+			for _, key := range keys {
+				expected := expectedEntries[key]
+				next := updates[key]
 				current, exists := ed.Get(key)
 				if !exists || current != expected {
 					continue
@@ -207,11 +237,9 @@ func (s *Store) commitFlushUpdates(expectedEntries, updates map[string]localCata
 		}
 		return err
 	}
-	for key, next := range updates {
-		expected, ok := expectedEntries[key]
-		if !ok {
-			continue
-		}
+	for _, key := range keys {
+		expected := expectedEntries[key]
+		next := updates[key]
 		applied := false
 		committed, err := s.updateLocalEntry(key, func(current localCatalogEntry, exists bool) (localCatalogEntry, bool) {
 			if !exists || current != expected {
@@ -235,133 +263,58 @@ func (s *Store) commitFlushUpdates(expectedEntries, updates map[string]localCata
 }
 
 func (s *Store) commitPublishedTombstones(expectedEntries map[string]localCatalogEntry) error {
-	if s.catalog == nil {
-		return nil
-	}
-	if s.canBatchCatalogUpdate() {
-		_, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
-			for key, expected := range expectedEntries {
-				if !expected.Missing || expected.RemotePublished {
-					continue
-				}
-				current, exists := ed.Get(key)
-				if !exists || current != expected {
-					continue
-				}
-				current.RemotePublished = true
-				current.CleanupPending = true
-				ed.Set(key, current)
-			}
-		})
-		return err
-	}
+	keys := make([]string, 0, len(expectedEntries))
 	for key, expected := range expectedEntries {
-		if !expected.Missing || expected.RemotePublished {
-			continue
-		}
-		_, err := s.updateLocalEntry(key, func(current localCatalogEntry, exists bool) (localCatalogEntry, bool) {
-			if !exists || current != expected {
-				return current, exists
-			}
-			current.RemotePublished = true
-			current.CleanupPending = true
-			return current, true
-		})
-		if err != nil {
-			return err
+		if expected.Missing && !expected.RemotePublished {
+			keys = append(keys, key)
 		}
 	}
-	return nil
+	return s.updateEntriesBatch(keys, func(key string, current localCatalogEntry, exists bool) (localCatalogEntry, bool) {
+		if !exists || current != expectedEntries[key] {
+			return current, exists
+		}
+		current.RemotePublished = true
+		current.CleanupPending = true
+		return current, true
+	})
 }
 
 func (s *Store) commitCleanedUploadIntents(expectedEntries map[string]localCatalogEntry) error {
-	if s.catalog == nil {
-		return nil
-	}
-	if s.canBatchCatalogUpdate() {
-		_, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
-			for key, expected := range expectedEntries {
-				if !expected.IntentCleanupPending || expected.RemotePath == "" {
-					continue
-				}
-				current, exists := ed.Get(key)
-				if !exists || current.RemotePath != expected.RemotePath {
-					continue
-				}
-				if current.Superseded {
-					ed.Delete(key)
-					continue
-				}
-				current.IntentCleanupPending = false
-				ed.Set(key, current)
-			}
-		})
-		return err
-	}
+	keys := make([]string, 0, len(expectedEntries))
 	for key, expected := range expectedEntries {
-		if !expected.IntentCleanupPending || expected.RemotePath == "" {
-			continue
-		}
-		_, err := s.updateLocalEntry(key, func(current localCatalogEntry, exists bool) (localCatalogEntry, bool) {
-			if !exists || current.RemotePath != expected.RemotePath {
-				return current, exists
-			}
-			if current.Superseded {
-				return localCatalogEntry{}, false
-			}
-			current.IntentCleanupPending = false
-			return current, true
-		})
-		if err != nil {
-			return err
+		if expected.IntentCleanupPending && expected.RemotePath != "" {
+			keys = append(keys, key)
 		}
 	}
-	return nil
+	return s.updateEntriesBatch(keys, func(key string, current localCatalogEntry, exists bool) (localCatalogEntry, bool) {
+		if !exists || current.RemotePath != expectedEntries[key].RemotePath {
+			return current, exists
+		}
+		if current.Superseded {
+			return localCatalogEntry{}, false
+		}
+		current.IntentCleanupPending = false
+		return current, true
+	})
 }
 
 func (s *Store) commitCleanedTombstones(expectedEntries map[string]localCatalogEntry) error {
-	if s.catalog == nil {
-		return nil
-	}
-	if s.canBatchCatalogUpdate() {
-		_, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
-			for key, expected := range expectedEntries {
-				if !expected.Missing {
-					continue
-				}
-				current, exists := ed.Get(key)
-				if !exists || !current.Missing || !current.RemotePublished {
-					continue
-				}
-				if current.Superseded {
-					ed.Delete(key)
-					continue
-				}
-				current.CleanupPending = false
-				ed.Set(key, current)
-			}
-		})
-		return err
-	}
+	keys := make([]string, 0, len(expectedEntries))
 	for key, expected := range expectedEntries {
-		if !expected.Missing {
-			continue
-		}
-		_, err := s.updateLocalEntry(key, func(current localCatalogEntry, exists bool) (localCatalogEntry, bool) {
-			if !exists || !current.Missing || !current.RemotePublished {
-				return current, exists
-			}
-			if current.Superseded {
-				return localCatalogEntry{}, false
-			}
-			current.CleanupPending = false
-			return current, true
-		})
-		if err != nil {
-			return err
+		if expected.Missing {
+			keys = append(keys, key)
 		}
 	}
-	return nil
+	return s.updateEntriesBatch(keys, func(key string, current localCatalogEntry, exists bool) (localCatalogEntry, bool) {
+		if !exists || !current.Missing || !current.RemotePublished {
+			return current, exists
+		}
+		if current.Superseded {
+			return localCatalogEntry{}, false
+		}
+		current.CleanupPending = false
+		return current, true
+	})
 }
 
 func (s *Store) publishDeleteTombstone(key string, generation uint64) (bool, error) {

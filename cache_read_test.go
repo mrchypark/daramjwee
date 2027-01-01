@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-kit/log"
 	"github.com/stretchr/testify/assert"
@@ -523,14 +524,23 @@ func TestHandleMissFetchError(t *testing.T) {
 }
 
 func TestStaleGenerationFromSnapshot_PreventsABAAfterCoordinatorEviction(t *testing.T) {
-	cache := &DaramjweeCache{logger: log.NewNopLogger()}
+	store := newMetadataOwnershipStore()
+	cache := &DaramjweeCache{
+		logger: log.NewNopLogger(),
+		tiers:  []Store{store},
+		config: cacheConfig{opTimeout: time.Second, closeTimeout: time.Second},
+	}
 
 	// Fast-path Get snapshots generation before any coordinator exists for "k".
 	snapCoord, snapGen := cache.topWrites.snapshotGeneration("k")
 	require.Nil(t, snapCoord)
 
-	// Concurrent Set commits and releases its coordinator (evicting it from coords).
-	cache.noteTopWriteGeneration("k")
+	// Concurrent real Set commits and releases its coordinator (evicting it from coords).
+	w, err := cache.Set(context.Background(), "k", &Metadata{CacheTag: "v2"})
+	require.NoError(t, err)
+	_, err = w.Write([]byte("new-value"))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
 	_, stillPresent := cache.topWrites.coords.Load("k")
 	require.False(t, stillPresent, "coordinator should be evicted once all refs are released")
 
@@ -539,7 +549,21 @@ func TestStaleGenerationFromSnapshot_PreventsABAAfterCoordinatorEviction(t *test
 	defer expected.release()
 
 	assert.False(t, cache.canAttemptExpectedTopWrite("k", expected),
-		"stale refresh must be invalidated even when intervening write coordinator was evicted")
+		"stale refresh must be invalidated even when intervening Set coordinator was evicted")
+
+	// Writing an unrelated key on a different stripe must NOT invalidate another key's snapshot.
+	snapOtherCoord, snapOtherGen := cache.topWrites.snapshotGeneration("alpha")
+	require.Nil(t, snapOtherCoord)
+	w2, err := cache.Set(context.Background(), "beta-unrelated", &Metadata{CacheTag: "v1"})
+	require.NoError(t, err)
+	_, err = w2.Write([]byte("beta"))
+	require.NoError(t, err)
+	require.NoError(t, w2.Close())
+
+	expectedAlpha := cache.staleGenerationFromSnapshot("alpha", snapOtherCoord, snapOtherGen)
+	defer expectedAlpha.release()
+	assert.True(t, cache.canAttemptExpectedTopWrite("alpha", expectedAlpha),
+		"concurrent write to unrelated key must not falsely invalidate alpha's stale refresh")
 }
 
 func TestMissCoalescing_ReleasesLeadOnEOFWithoutClose(t *testing.T) {

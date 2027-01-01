@@ -208,3 +208,20 @@ func TestStore_WriterConcurrentWriteAndAbortNoRace(t *testing.T) {
 		<-done
 	}
 }
+
+func TestCheckpointCache_ConcurrentColdReadsBothPopulate(t *testing.T) {
+	cc := newCheckpointCache(1<<20, time.Minute, time.Now)
+	epochA := cc.entryReadEpoch("key-a")
+	epochB := cc.entryReadEpoch("key-b")
+
+	cc.setEntryIfEpoch("key-a", &checkpointEntry{SegmentPath: "seg-a"}, 32, epochA)
+	cc.setEntryIfEpoch("key-b", &checkpointEntry{SegmentPath: "seg-b"}, 32, epochB)
+
+	entryA, existsA, cachedA := cc.GetEntry("key-a")
+	require.True(t, cachedA && existsA)
+	assert.Equal(t, "seg-a", entryA.SegmentPath)
+
+	entryB, existsB, cachedB := cc.GetEntry("key-b")
+	require.True(t, cachedB && existsB)
+	assert.Equal(t, "seg-b", entryB.SegmentPath)
+}
