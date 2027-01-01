@@ -44,7 +44,7 @@ func (c *DaramjweeCache) handleTopTierHit(requestCtx context.Context, key string
 // write committed after the snapshot invalidates the refresh. When no
 // coordinator existed at snapshot time (or it was evicted after a commit),
 // the refresh is gated on snapGen against a coordinator initialized from the
-// stripe's monotonic writeSeq floor, preventing ABA across coordinator eviction.
+// key's last evicted generation, preventing ABA across coordinator eviction.
 func (c *DaramjweeCache) staleGenerationFromSnapshot(key string, snapCoord *writeCoordinator, snapGen uint64) *topWriteGeneration {
 	if snapCoord != nil && snapCoord.retainReference() {
 		return &topWriteGeneration{coord: snapCoord, generation: snapGen}

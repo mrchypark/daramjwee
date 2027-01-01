@@ -42,12 +42,10 @@ func (m *topWriteManager) evictedGeneration(key string) uint64 {
 	return gen
 }
 
-func (m *topWriteManager) recordEvictedGeneration(key string, gen uint64) {
+func (m *topWriteManager) recordEvictedGenerationLocked(key string, gen uint64) {
 	if gen == 0 {
 		return
 	}
-	m.evictedMu.Lock()
-	defer m.evictedMu.Unlock()
 	if m.evicted == nil {
 		m.evicted = make(map[string]*list.Element)
 		m.evictedOrder = list.New()
@@ -118,7 +116,13 @@ func (m *topWriteManager) coordinator(key string) *writeCoordinator {
 			return coord
 		}
 
-		seq := m.evictedGeneration(key)
+		m.evictedMu.RLock()
+		var seq uint64
+		if elem, ok := m.evicted[key]; ok {
+			if entry, valid := elem.Value.(evictedGenEntry); valid {
+				seq = entry.gen
+			}
+		}
 		coord := &writeCoordinator{
 			manager:        m,
 			key:            key,
@@ -126,7 +130,9 @@ func (m *topWriteManager) coordinator(key string) *writeCoordinator {
 			nextGeneration: seq,
 		}
 		coord.committedGeneration.Store(seq)
-		if _, loaded := m.coords.LoadOrStore(key, coord); !loaded {
+		_, loaded := m.coords.LoadOrStore(key, coord)
+		m.evictedMu.RUnlock()
+		if !loaded {
 			return coord
 		}
 	}
@@ -162,10 +168,15 @@ func (c *writeCoordinator) releaseReference() {
 		panic("daramjwee: released top-write coordinator too many times")
 	}
 	if c.references == 0 {
-		if committed := c.committedGeneration.Load(); committed > 0 {
-			c.manager.recordEvictedGeneration(c.key, committed)
+		committed := c.committedGeneration.Load()
+		if committed > 0 {
+			c.manager.evictedMu.Lock()
+			c.manager.recordEvictedGenerationLocked(c.key, committed)
+			c.manager.coords.CompareAndDelete(c.key, c)
+			c.manager.evictedMu.Unlock()
+		} else {
+			c.manager.coords.CompareAndDelete(c.key, c)
 		}
-		c.manager.coords.CompareAndDelete(c.key, c)
 	}
 }
 
