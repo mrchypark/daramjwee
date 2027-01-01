@@ -76,13 +76,14 @@ func (s *Store) scheduleFlushLocked() {
 		delay = s.flushRetryDelay
 	}
 	s.flushScheduled = true
-	s.scheduleFlushAfter(delay, func() {
+	run := func() {
 		if err := s.flushRun.acquire(context.Background()); err != nil {
 			return
 		}
 		defer s.flushRun.release()
 
 		s.flushMu.Lock()
+		s.flushTimer = nil
 		if !s.autoFlush {
 			s.flushScheduled = false
 			s.flushMu.Unlock()
@@ -108,7 +109,12 @@ func (s *Store) scheduleFlushLocked() {
 			s.scheduleFlushLocked()
 		}
 		s.flushMu.Unlock()
-	})
+	}
+	if s.scheduleFlushAfter != nil {
+		s.scheduleFlushAfter(delay, run)
+		return
+	}
+	s.flushTimer = time.AfterFunc(delay, run)
 }
 
 func nextFlushRetryDelay(current time.Duration) time.Duration {

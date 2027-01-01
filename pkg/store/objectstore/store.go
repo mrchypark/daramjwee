@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,49 +81,51 @@ func (s contextSemaphore) release() {
 // Store is a first-party object storage backend.
 // It currently publishes immutable blob versions via internal manifest pointers.
 type Store struct {
-	bucket              objstore.Bucket
-	logger              log.Logger
-	dataDir             string
-	prefix              string
-	gcGrace             time.Duration
-	packThreshold       int64
-	pagedThreshold      int64
-	pageSize            int64
-	blockCache          *blockcache.Cache
-	pageCache           *blockcache.Cache
-	checkpointCache     *checkpointCache
-	catalog             *internalcatalog.Catalog
-	updateCatalog       func(string, func(localCatalogEntry, bool) (localCatalogEntry, bool)) (bool, error)
-	updateCatalogState  func(map[string]localCatalogEntry, map[string]localCatalogEntry, map[string]uploadPlan, []string) (bool, error)
-	syncCatalog         func() error
-	lockManager         *stripedlock.Manager
-	manifestCache       *manifestCache
-	instanceID          string
-	versionSeq          atomic.Uint64
-	generationSeq       atomic.Uint64
-	initErr             error
-	segmentRefsMu       sync.Mutex
-	segmentRefs         map[string]int
-	reclaimableSegs     map[string]struct{}
-	pendingDurableSegs  map[string]struct{}
-	flushMu             sync.Mutex
-	flushRun            contextSemaphore
-	remoteState         contextSemaphore
-	pendingShards       map[string]struct{}
-	flushScheduled      bool
-	flushRetryDelay     time.Duration
-	scheduleFlushAfter  func(time.Duration, func())
-	afterAutoFlushCheck func()
-	beforeFlushAcquire  func()
-	autoFlush           bool
-	now                 func() time.Time
-	openSegmentWriter   func(root, shard, segmentID string) (segmentWriter, error)
-	isClosed            atomic.Bool
-	writersMu           sync.Mutex
-	writers             sync.WaitGroup
-	closeOnce           sync.Once
-	closeDone           chan struct{}
-	closeErr            error
+	bucket                  objstore.Bucket
+	logger                  log.Logger
+	dataDir                 string
+	prefix                  string
+	gcGrace                 time.Duration
+	packThreshold           int64
+	pagedThreshold          int64
+	pageSize                int64
+	blockCache              *blockcache.Cache
+	pageCache               *blockcache.Cache
+	checkpointCache         *checkpointCache
+	catalog                 *internalcatalog.Catalog
+	updateCatalog           func(string, func(localCatalogEntry, bool) (localCatalogEntry, bool)) (bool, error)
+	defaultUpdateCatalogPtr uintptr
+	updateCatalogState      func(map[string]localCatalogEntry, map[string]localCatalogEntry, map[string]uploadPlan, []string) (bool, error)
+	syncCatalog             func() error
+	lockManager             *stripedlock.Manager
+	manifestCache           *manifestCache
+	instanceID              string
+	versionSeq              atomic.Uint64
+	generationSeq           atomic.Uint64
+	initErr                 error
+	segmentRefsMu           sync.Mutex
+	segmentRefs             map[string]int
+	reclaimableSegs         map[string]struct{}
+	pendingDurableSegs      map[string]struct{}
+	flushMu                 sync.Mutex
+	flushRun                contextSemaphore
+	remoteState             contextSemaphore
+	pendingShards           map[string]struct{}
+	flushScheduled          bool
+	flushTimer              *time.Timer
+	flushRetryDelay         time.Duration
+	scheduleFlushAfter      func(time.Duration, func())
+	afterAutoFlushCheck     func()
+	beforeFlushAcquire      func()
+	autoFlush               bool
+	now                     func() time.Time
+	openSegmentWriter       func(root, shard, segmentID string) (segmentWriter, error)
+	isClosed                atomic.Bool
+	writersMu               sync.Mutex
+	writers                 sync.WaitGroup
+	closeOnce               sync.Once
+	closeDone               chan struct{}
+	closeErr                error
 }
 
 func (s *Store) GetStreamUsesContext() bool { return true }
@@ -184,9 +187,6 @@ func New(bucket objstore.Bucket, logger log.Logger, opts ...Option) *Store {
 		remoteState:        newContextSemaphore(),
 		autoFlush:          true,
 		now:                time.Now,
-		scheduleFlushAfter: func(delay time.Duration, run func()) {
-			time.AfterFunc(delay, run)
-		},
 		openSegmentWriter: func(root, shard, segmentID string) (segmentWriter, error) {
 			return segment.Open(root, shard, segmentID)
 		},
@@ -199,6 +199,7 @@ func New(bucket objstore.Bucket, logger log.Logger, opts ...Option) *Store {
 	})
 	if cat != nil {
 		store.updateCatalog = cat.Update
+		store.defaultUpdateCatalogPtr = reflect.ValueOf(store.updateCatalog).Pointer()
 		store.updateCatalogState = cat.UpdateManyIfWithPlans
 		store.syncCatalog = cat.Sync
 	}
@@ -252,6 +253,10 @@ func (s *Store) Close() error {
 
 		s.flushMu.Lock()
 		s.autoFlush = false
+		if s.flushTimer != nil {
+			s.flushTimer.Stop()
+			s.flushTimer = nil
+		}
 		s.flushMu.Unlock()
 		s.writers.Wait()
 

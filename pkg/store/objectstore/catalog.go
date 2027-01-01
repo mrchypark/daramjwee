@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 
 	internalcatalog "github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/catalog"
 )
@@ -166,9 +167,45 @@ func (s *Store) updateLocalEntriesAndPlansIf(expected, updates map[string]localC
 	return s.updateCatalogState(expected, updates, planUpdates, planDeletes)
 }
 
+func (s *Store) canBatchCatalogUpdate() bool {
+	if s.catalog == nil || s.updateCatalog == nil {
+		return false
+	}
+	return reflect.ValueOf(s.updateCatalog).Pointer() == s.defaultUpdateCatalogPtr
+}
+
 func (s *Store) commitFlushUpdates(expectedEntries, updates map[string]localCatalogEntry) error {
 	if s.catalog == nil || len(updates) == 0 {
 		return nil
+	}
+	if s.canBatchCatalogUpdate() {
+		var reclaimSegments []string
+		committed, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
+			for key, next := range updates {
+				expected, ok := expectedEntries[key]
+				if !ok {
+					continue
+				}
+				current, exists := ed.Get(key)
+				if !exists || current != expected {
+					continue
+				}
+				ed.Set(key, next)
+				if expected.SegmentPath != "" && expected.SegmentPath != next.SegmentPath {
+					reclaimSegments = append(reclaimSegments, expected.SegmentPath)
+				}
+			}
+		})
+		if committed {
+			for _, segPath := range reclaimSegments {
+				if err == nil {
+					s.markLocalSegmentReclaimable(segPath)
+				} else {
+					s.deferLocalSegmentReclaim(segPath)
+				}
+			}
+		}
+		return err
 	}
 	for key, next := range updates {
 		expected, ok := expectedEntries[key]
@@ -201,6 +238,23 @@ func (s *Store) commitPublishedTombstones(expectedEntries map[string]localCatalo
 	if s.catalog == nil {
 		return nil
 	}
+	if s.canBatchCatalogUpdate() {
+		_, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
+			for key, expected := range expectedEntries {
+				if !expected.Missing || expected.RemotePublished {
+					continue
+				}
+				current, exists := ed.Get(key)
+				if !exists || current != expected {
+					continue
+				}
+				current.RemotePublished = true
+				current.CleanupPending = true
+				ed.Set(key, current)
+			}
+		})
+		return err
+	}
 	for key, expected := range expectedEntries {
 		if !expected.Missing || expected.RemotePublished {
 			continue
@@ -223,6 +277,26 @@ func (s *Store) commitPublishedTombstones(expectedEntries map[string]localCatalo
 func (s *Store) commitCleanedUploadIntents(expectedEntries map[string]localCatalogEntry) error {
 	if s.catalog == nil {
 		return nil
+	}
+	if s.canBatchCatalogUpdate() {
+		_, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
+			for key, expected := range expectedEntries {
+				if !expected.IntentCleanupPending || expected.RemotePath == "" {
+					continue
+				}
+				current, exists := ed.Get(key)
+				if !exists || current.RemotePath != expected.RemotePath {
+					continue
+				}
+				if current.Superseded {
+					ed.Delete(key)
+					continue
+				}
+				current.IntentCleanupPending = false
+				ed.Set(key, current)
+			}
+		})
+		return err
 	}
 	for key, expected := range expectedEntries {
 		if !expected.IntentCleanupPending || expected.RemotePath == "" {
@@ -248,6 +322,26 @@ func (s *Store) commitCleanedUploadIntents(expectedEntries map[string]localCatal
 func (s *Store) commitCleanedTombstones(expectedEntries map[string]localCatalogEntry) error {
 	if s.catalog == nil {
 		return nil
+	}
+	if s.canBatchCatalogUpdate() {
+		_, err := s.catalog.BatchUpdate(func(ed *internalcatalog.BatchEditor) {
+			for key, expected := range expectedEntries {
+				if !expected.Missing {
+					continue
+				}
+				current, exists := ed.Get(key)
+				if !exists || !current.Missing || !current.RemotePublished {
+					continue
+				}
+				if current.Superseded {
+					ed.Delete(key)
+					continue
+				}
+				current.CleanupPending = false
+				ed.Set(key, current)
+			}
+		})
+		return err
 	}
 	for key, expected := range expectedEntries {
 		if !expected.Missing {

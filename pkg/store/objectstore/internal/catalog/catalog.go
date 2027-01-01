@@ -342,6 +342,79 @@ func (c *Catalog) UpdateManyIfWithPlans(expected, updates map[string]Entry, plan
 	return true, nil
 }
 
+// BatchEditor records entry mutations for a single batched catalog persist.
+type BatchEditor struct {
+	entries  map[string]Entry
+	previous map[string]Entry
+	existed  map[string]bool
+	changed  bool
+}
+
+func (b *BatchEditor) Get(key string) (Entry, bool) {
+	entry, ok := b.entries[key]
+	return entry, ok
+}
+
+func (b *BatchEditor) Set(key string, entry Entry) {
+	prev, ok := b.entries[key]
+	if ok && prev == entry {
+		return
+	}
+	b.recordOriginal(key, prev, ok)
+	b.entries[key] = entry
+	b.changed = true
+}
+
+func (b *BatchEditor) Delete(key string) {
+	prev, ok := b.entries[key]
+	if !ok {
+		return
+	}
+	b.recordOriginal(key, prev, ok)
+	delete(b.entries, key)
+	b.changed = true
+}
+
+func (b *BatchEditor) recordOriginal(key string, prev Entry, ok bool) {
+	if b.existed == nil {
+		b.previous = make(map[string]Entry)
+		b.existed = make(map[string]bool)
+	}
+	if _, tracked := b.existed[key]; !tracked {
+		b.previous[key] = prev
+		b.existed[key] = ok
+	}
+}
+
+// BatchUpdate applies a batch of mutations to entries and persists once if any
+// entry changed. On pre-commit failure, all mutated entries are rolled back.
+func (c *Catalog) BatchUpdate(fn func(*BatchEditor)) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.syncPendingDirLocked(); err != nil {
+		return false, err
+	}
+	editor := &BatchEditor{entries: c.entries}
+	fn(editor)
+	if !editor.changed {
+		return false, nil
+	}
+	if committed, err := c.persistLocked(); err != nil {
+		restore := func() {
+			for key, existed := range editor.existed {
+				if existed {
+					c.entries[key] = editor.previous[key]
+				} else {
+					delete(c.entries, key)
+				}
+			}
+		}
+		visible, persistErr := c.finishPersistLocked(committed, err, restore)
+		return visible, persistErr
+	}
+	return true, nil
+}
+
 func (c *Catalog) Set(key string, entry Entry) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

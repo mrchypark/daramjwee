@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -327,4 +328,44 @@ func TestCatalog_UpdateManyIfWithPlansRollbackDeletesNewKey(t *testing.T) {
 
 	_, exists := cat.Get("brand-new")
 	assert.False(t, exists, "rolled-back newly inserted key must be deleted, not left as zero-value Entry")
+}
+
+func TestCatalog_BatchUpdatePersistsOnceAndRollsBackCleanly(t *testing.T) {
+	dir := t.TempDir()
+	cat, err := Open(dir)
+	require.NoError(t, err)
+
+	var snapshotWrites atomic.Int32
+	origWrite := writeFileFn
+	writeFileFn = func(name string, data []byte, perm os.FileMode) error {
+		if strings.HasSuffix(name, ".tmp") {
+			snapshotWrites.Add(1)
+		}
+		return origWrite(name, data, perm)
+	}
+	t.Cleanup(func() { writeFileFn = origWrite })
+
+	committed, err := cat.BatchUpdate(func(ed *BatchEditor) {
+		for i := 0; i < 10; i++ {
+			ed.Set(filepath.Join("k", string(rune('a'+i))), Entry{SegmentPath: "seg-1", Length: int64(i + 1)})
+		}
+	})
+	require.NoError(t, err)
+	require.True(t, committed)
+	assert.Equal(t, int32(1), snapshotWrites.Load(), "BatchUpdate must persist all mutations in a single snapshot write")
+
+	// Rollback on write failure must restore existing keys and delete newly added keys.
+	writeFileFn = func(string, []byte, os.FileMode) error { return errors.New("disk full") }
+	committed, err = cat.BatchUpdate(func(ed *BatchEditor) {
+		ed.Set("k/a", Entry{SegmentPath: "seg-2", Length: 99})
+		ed.Set("k/new", Entry{SegmentPath: "seg-2", Length: 50})
+	})
+	require.Error(t, err)
+	require.False(t, committed)
+
+	gotA, ok := cat.Get("k/a")
+	require.True(t, ok)
+	assert.Equal(t, "seg-1", gotA.SegmentPath)
+	_, ok = cat.Get("k/new")
+	assert.False(t, ok)
 }
