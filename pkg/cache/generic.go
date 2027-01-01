@@ -3,10 +3,9 @@ package cache
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
-
-	"github.com/goccy/go-json"
 
 	"github.com/mrchypark/daramjwee"
 )
