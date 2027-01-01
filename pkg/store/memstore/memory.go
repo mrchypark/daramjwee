@@ -52,15 +52,18 @@ func New(capacity int64, policy daramjwee.EvictionPolicy) *MemStore {
 	}
 }
 
+var _ daramjwee.StagingStore = (*MemStore)(nil)
+
 // byteReadCloser is a lightweight io.ReadCloser that wraps a byte slice directly,
 // avoiding the allocations of bytes.NewReader + io.NopCloser.
 type byteReadCloser struct {
-	data []byte
-	pos  int
+	data   []byte
+	pos    int
+	closed bool
 }
 
 func (b *byteReadCloser) Read(p []byte) (int, error) {
-	if b.pos >= len(b.data) {
+	if b.closed || b.pos >= len(b.data) {
 		return 0, io.EOF
 	}
 	n := copy(p, b.data[b.pos:])
@@ -72,18 +75,13 @@ func (b *byteReadCloser) Read(p []byte) (int, error) {
 }
 
 func (b *byteReadCloser) Close() error {
-	if b.data == nil {
-		return nil // already closed
+	if b.closed {
+		return nil
 	}
+	b.closed = true
 	b.data = nil
 	b.pos = 0
-	byteReadCloserPool.Put(b)
 	return nil
-}
-
-// byteReadCloser pool for reducing allocations on hot path.
-var byteReadCloserPool = sync.Pool{
-	New: func() any { return &byteReadCloser{} },
 }
 
 // GetStream retrieves an object as a stream from the in-memory map.
@@ -102,11 +100,7 @@ func (ms *MemStore) GetStream(ctx context.Context, key string) (io.ReadCloser, *
 	ms.policy.Touch(key)
 	ms.policyMu.Unlock()
 
-	brc, _ := byteReadCloserPool.Get().(*byteReadCloser)
-	brc.data = e.value
-	brc.pos = 0
-
-	return brc, daramjwee.CloneMetadata(e.metadata), nil
+	return &byteReadCloser{data: e.value}, daramjwee.CloneMetadata(e.metadata), nil
 }
 
 // BeginSet returns a writer that streams data into an in-memory buffer.
@@ -253,6 +247,16 @@ func (w *memStoreSink) Commit(ctx context.Context) error {
 	// If the item already exists, subtract its old size from currentSize.
 	if oldEntry, ok := ms.data[w.key]; ok {
 		ms.currentSize -= int64(len(oldEntry.value))
+		delete(ms.data, w.key)
+		ms.policyMu.Lock()
+		ms.policy.Remove(w.key)
+		ms.policyMu.Unlock()
+	}
+
+	// If a single item exceeds total capacity, skip storing it instead of
+	// evicting the entire cache and then self-evicting the new item.
+	if ms.capacity > 0 && newItemSize > ms.capacity {
+		return nil
 	}
 
 	ms.data[w.key] = newEntry
@@ -266,6 +270,7 @@ func (w *memStoreSink) Commit(ctx context.Context) error {
 
 	// Eviction logic: if capacity is positive and exceeded, evict items.
 	if ms.capacity > 0 {
+		skippedSelf := false
 		for ms.currentSize > ms.capacity {
 			keysToEvict := ms.policy.Evict()
 			if len(keysToEvict) == 0 {
@@ -275,6 +280,10 @@ func (w *memStoreSink) Commit(ctx context.Context) error {
 
 			var actuallyEvicted bool
 			for _, keyToEvict := range keysToEvict {
+				if keyToEvict == w.key {
+					skippedSelf = true
+					continue
+				}
 				if entryToEvict, ok := ms.data[keyToEvict]; ok {
 					ms.currentSize -= int64(len(entryToEvict.value))
 					delete(ms.data, keyToEvict)
@@ -283,9 +292,17 @@ func (w *memStoreSink) Commit(ctx context.Context) error {
 				}
 			}
 
-			if !actuallyEvicted {
+			if !actuallyEvicted && !skippedSelf {
 				// If the policy keeps returning non-existent keys, break to prevent infinite loop.
 				break
+			}
+			if !actuallyEvicted && len(ms.data) <= 1 {
+				break
+			}
+		}
+		if skippedSelf {
+			if _, ok := ms.data[w.key]; ok {
+				ms.policy.Add(w.key, newItemSize)
 			}
 		}
 	}

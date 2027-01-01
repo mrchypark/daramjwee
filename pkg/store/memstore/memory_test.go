@@ -741,3 +741,88 @@ func BenchmarkMemStore_ConcurrentReadWrite(b *testing.B) {
 		}
 	})
 }
+
+func TestMemStore_DoubleCloseDoesNotCorruptConcurrentReader(t *testing.T) {
+	ctx := context.Background()
+	store := New(0, nil)
+	payload := "abcdefghijklmnopqrstuvwxyz0123456789"
+
+	w, err := store.BeginSet(ctx, "k", &daramjwee.Metadata{CacheTag: "v1"})
+	require.NoError(t, err)
+	_, err = w.Write([]byte(payload))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	// Single-goroutine deterministic reproduction:
+	// r1 closes -> returns to pool; r2 gets same object from pool; r1 closes again -> must not wipe r2!
+	r1, _, err := store.GetStream(ctx, "k")
+	require.NoError(t, err)
+	require.NoError(t, r1.Close())
+
+	r2, _, err := store.GetStream(ctx, "k")
+	require.NoError(t, err)
+	require.NoError(t, r1.Close()) // double close on r1
+
+	got, err := io.ReadAll(r2)
+	require.NoError(t, err)
+	require.NoError(t, r2.Close())
+	assert.Equal(t, payload, string(got), "double close on previous reader must not corrupt new reader")
+}
+
+func TestMemStore_OversizedItemDoesNotWipeCache(t *testing.T) {
+	ctx := context.Background()
+	p := newMockPolicy()
+	p.setKeysToEvict("existing")
+	store := New(10, p)
+
+	w1, err := store.BeginSet(ctx, "existing", &daramjwee.Metadata{CacheTag: "v1"})
+	require.NoError(t, err)
+	_, err = w1.Write([]byte("12345"))
+	require.NoError(t, err)
+	require.NoError(t, w1.Close())
+
+	w2, err := store.BeginSet(ctx, "huge", &daramjwee.Metadata{CacheTag: "v2"})
+	require.NoError(t, err)
+	_, err = w2.Write([]byte("0123456789ABCDEF")) // 16 bytes > capacity 10
+	require.NoError(t, err)
+	require.NoError(t, w2.Close())
+
+	// Existing entry must survive; oversized entry must not be stored.
+	r, _, err := store.GetStream(ctx, "existing")
+	require.NoError(t, err, "oversized write must not wipe existing entries")
+	got, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	assert.Equal(t, "12345", string(got))
+
+	_, _, err = store.GetStream(ctx, "huge")
+	assert.ErrorIs(t, err, daramjwee.ErrNotFound)
+}
+
+func TestMemStore_DoesNotSelfEvictWrittenItem(t *testing.T) {
+	ctx := context.Background()
+	p := newMockPolicy()
+	// Policy tries to evict the just-written key first, then the old key.
+	p.setKeysToEvict("new-key", "old-key")
+	store := New(20, p)
+
+	w1, err := store.BeginSet(ctx, "old-key", &daramjwee.Metadata{CacheTag: "v1"})
+	require.NoError(t, err)
+	_, err = w1.Write([]byte("0123456789")) // 10 bytes
+	require.NoError(t, err)
+	require.NoError(t, w1.Close())
+
+	w2, err := store.BeginSet(ctx, "new-key", &daramjwee.Metadata{CacheTag: "v2"})
+	require.NoError(t, err)
+	_, err = w2.Write([]byte("0123456789ABCDE")) // 15 bytes (<= 20 capacity)
+	require.NoError(t, err)
+	require.NoError(t, w2.Close())
+
+	r, _, err := store.GetStream(ctx, "new-key")
+	require.NoError(t, err, "newly written item within capacity must not be self-evicted")
+	got, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	assert.Equal(t, "0123456789ABCDE", string(got))
+	assert.Equal(t, int64(15), store.currentSize)
+}
