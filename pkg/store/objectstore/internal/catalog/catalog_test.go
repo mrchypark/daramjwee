@@ -306,3 +306,25 @@ func TestCatalogBlocksUpdatesAfterPostRenameFailure(t *testing.T) {
 	require.False(t, committed)
 	require.ErrorIs(t, err, ErrAmbiguousCommit)
 }
+
+func TestCatalog_UpdateManyIfWithPlansRollbackDeletesNewKey(t *testing.T) {
+	dir := t.TempDir()
+	cat, err := Open(dir)
+	require.NoError(t, err)
+
+	restoreWrite := writeFileFn
+	writeFileFn = func(string, []byte, os.FileMode) error { return errors.New("disk full") }
+	t.Cleanup(func() { writeFileFn = restoreWrite })
+
+	updated, err := cat.UpdateManyIfWithPlans(
+		nil,
+		map[string]Entry{"brand-new": {SegmentPath: "seg-1", Length: 5}},
+		nil,
+		nil,
+	)
+	require.False(t, updated)
+	require.Error(t, err)
+
+	_, exists := cat.Get("brand-new")
+	assert.False(t, exists, "rolled-back newly inserted key must be deleted, not left as zero-value Entry")
+}

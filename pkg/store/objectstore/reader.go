@@ -96,18 +96,18 @@ func (s *Store) loadRemoteEntryDirect(ctx context.Context, key string, cacheResu
 	if err == nil {
 		defer reader.Close()
 		var entry checkpointEntry
-		size, err := decodeCheckpointEntry(reader, &entry)
-		if err != nil {
-			return nil, uncertainRead(ctx, fmt.Errorf("objectstore: decode remote entry for %q: %w", key, err))
+		size, decErr := decodeCheckpointEntry(reader, &entry)
+		if decErr != nil {
+			return nil, uncertainRead(ctx, fmt.Errorf("objectstore: decode remote entry for %q: %w", key, decErr))
 		}
 		if cacheResult {
 			s.checkpointCache.setEntryIfEpoch(key, &entry, size, cacheEpoch)
 		}
-		validated, err := validateRemoteEntry(key, entry)
-		if err != nil && !errors.Is(err, errRemoteEntryTombstone) {
-			return nil, uncertainRead(ctx, err)
+		validated, valErr := validateRemoteEntry(key, entry)
+		if valErr != nil && !errors.Is(valErr, errRemoteEntryTombstone) {
+			return nil, uncertainRead(ctx, valErr)
 		}
-		return validated, err
+		return validated, valErr
 	}
 	if !s.bucket.IsObjNotFoundErr(err) {
 		return nil, err
@@ -210,6 +210,11 @@ func readUpToSize(reader io.Reader, size int64) ([]byte, error) {
 	case err == nil:
 		return buf, nil
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		if n < len(buf)/2 {
+			shrunk := make([]byte, n)
+			copy(shrunk, buf[:n])
+			return shrunk, nil
+		}
 		return buf[:n], nil
 	default:
 		return nil, err

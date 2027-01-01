@@ -24,6 +24,7 @@ type writer struct {
 	metadata   *daramjwee.Metadata
 	generation uint64
 
+	ioMu    sync.Mutex
 	mu      sync.Mutex
 	done    bool
 	doneCh  chan struct{}
@@ -32,6 +33,9 @@ type writer struct {
 }
 
 func (w *writer) Write(p []byte) (int, error) {
+	w.ioMu.Lock()
+	defer w.ioMu.Unlock()
+
 	w.mu.Lock()
 	done := w.done
 	w.mu.Unlock()
@@ -66,7 +70,9 @@ func (w *writer) Commit(ctx context.Context) (result error) {
 		return fmt.Errorf("objectstore: commit: %w", w.abortWith(err))
 	}
 
+	w.ioMu.Lock()
 	sealedPath, size, err := w.segment.Seal()
+	w.ioMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("objectstore: commit: seal segment: %w", w.abortWith(err))
 	}
@@ -75,9 +81,9 @@ func (w *writer) Commit(ctx context.Context) (result error) {
 		metadata = *w.metadata
 	}
 	// ponytail: process-wide publication fence; replace with per-key context locks if write latency becomes measurable.
-	if err := w.store.flushRun.acquire(ctx); err != nil {
+	if acquireErr := w.store.flushRun.acquire(ctx); acquireErr != nil {
 		_ = removeLocalSegment(sealedPath)
-		return fmt.Errorf("objectstore: commit: publication fence: %w", err)
+		return fmt.Errorf("objectstore: commit: publication fence: %w", acquireErr)
 	}
 	defer w.store.flushRun.release()
 	published, err := w.store.publishLocalEntry(w.key, localCatalogEntry{
@@ -111,11 +117,16 @@ func (w *writer) Abort() (result error) {
 	}
 	defer func() { w.finish(result) }()
 	defer w.store.writers.Done()
+	w.ioMu.Lock()
+	defer w.ioMu.Unlock()
 	return w.segment.Abort()
 }
 
 func (w *writer) abortWith(err error) error {
-	if abortErr := w.segment.Abort(); abortErr != nil {
+	w.ioMu.Lock()
+	abortErr := w.segment.Abort()
+	w.ioMu.Unlock()
+	if abortErr != nil {
 		return errors.Join(err, abortErr)
 	}
 	return err

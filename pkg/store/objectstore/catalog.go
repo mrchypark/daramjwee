@@ -21,12 +21,12 @@ var (
 	errMissingLocalEntry = errors.New("objectstore: missing local entry data")
 )
 
-func (s *Store) loadLocalEntry(key string) (localCatalogEntry, bool, error) {
+func (s *Store) loadLocalEntry(key string) (localCatalogEntry, bool, error) { //nolint:unparam // error always nil; kept for call-site consistency
 	if s.catalog == nil {
 		return localCatalogEntry{}, false, nil
 	}
 	entry, ok := s.catalog.Get(key)
-	return entry, ok, nil //nolint:unparam // error always nil; kept for interface consistency
+	return entry, ok, nil
 }
 
 func (s *Store) loadLiveLocalEntry(ctx context.Context, key string) (localCatalogEntry, bool, error) {
@@ -42,8 +42,8 @@ func (s *Store) loadLiveLocalEntry(ctx context.Context, key string) (localCatalo
 		return resolved, live, err
 	}
 
-	if err := s.flushRun.acquire(ctx); err != nil {
-		return localCatalogEntry{}, false, uncertainRead(ctx, err)
+	if acquireErr := s.flushRun.acquire(ctx); acquireErr != nil {
+		return localCatalogEntry{}, false, uncertainRead(ctx, acquireErr)
 	}
 	defer s.flushRun.release()
 	s.lockManager.Lock(key)
@@ -157,13 +157,6 @@ func (s *Store) updateLocalEntry(key string, fn func(localCatalogEntry, bool) (l
 		return true, nil
 	}
 	return s.updateCatalog(key, fn)
-}
-
-func (s *Store) updateLocalEntriesIf(expected, updates map[string]localCatalogEntry) (bool, error) {
-	if s.updateCatalogManyIf == nil {
-		return true, nil
-	}
-	return s.updateCatalogManyIf(expected, updates)
 }
 
 func (s *Store) updateLocalEntriesAndPlansIf(expected, updates map[string]localCatalogEntry, planUpdates map[string]uploadPlan, planDeletes []string) (bool, error) {

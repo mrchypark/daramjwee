@@ -20,6 +20,9 @@ type Reader struct {
 }
 
 func New(size, pageSize int64, fetchPage FetchPageFunc, closeFn func() error) *Reader {
+	if pageSize <= 0 {
+		pageSize = 1
+	}
 	return &Reader{
 		size:      size,
 		pageSize:  pageSize,
@@ -45,7 +48,17 @@ func (r *Reader) Read(p []byte) (int, error) {
 		}
 
 		pageOffset := r.offset % r.pageSize
-		copied := copy(p[total:], r.page[pageOffset:])
+		if int64(len(r.page)) <= pageOffset {
+			if total > 0 {
+				return total, nil
+			}
+			return 0, io.ErrUnexpectedEOF
+		}
+		avail := r.page[pageOffset:]
+		if remaining := r.size - r.offset; int64(len(avail)) > remaining {
+			avail = avail[:remaining]
+		}
+		copied := copy(p[total:], avail)
 		if copied == 0 {
 			if total > 0 {
 				return total, nil

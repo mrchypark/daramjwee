@@ -201,12 +201,12 @@ func (s *Store) flushShard(ctx context.Context, shardID string) error {
 
 	// Compaction must see the upload and its checkpoint/catalog publication as
 	// one transition, or it can sweep the newly uploaded object in between.
-	if err := s.remoteState.acquire(ctx); err != nil {
-		return err
+	if acquireErr := s.remoteState.acquire(ctx); acquireErr != nil {
+		return acquireErr
 	}
 	defer s.remoteState.release()
-	if err := s.protectLiveUploadPlans(ctx, shardID); err != nil {
-		return err
+	if protectErr := s.protectLiveUploadPlans(ctx, shardID); protectErr != nil {
+		return protectErr
 	}
 
 	updates := make(map[string]localCatalogEntry, len(records))
@@ -219,8 +219,8 @@ func (s *Store) flushShard(ctx context.Context, shardID string) error {
 			continue
 		}
 		if s.shouldUploadDirect(record.entry) {
-			if err := s.flushDirectRecord(ctx, record, currentEntries, updates, mergedEntries); err != nil {
-				pendingErr = errors.Join(pendingErr, err)
+			if directErr := s.flushDirectRecord(ctx, record, currentEntries, updates, mergedEntries); directErr != nil {
+				pendingErr = errors.Join(pendingErr, directErr)
 			}
 			continue
 		}
@@ -232,14 +232,14 @@ func (s *Store) flushShard(ctx context.Context, shardID string) error {
 	}
 	slices.Sort(pendingPaths)
 	for _, remotePath := range pendingPaths {
-		if err := s.flushPendingRemoteRecords(ctx, pendingGroups[remotePath], currentEntries, updates, mergedEntries); err != nil {
-			pendingErr = errors.Join(pendingErr, err)
+		if resumeErr := s.flushPendingRemoteRecords(ctx, pendingGroups[remotePath], currentEntries, updates, mergedEntries); resumeErr != nil {
+			pendingErr = errors.Join(pendingErr, resumeErr)
 		}
 	}
 
 	if len(packedRecords) > 0 {
-		if err := s.flushPackedRecords(ctx, shardID, packedRecords, currentEntries, updates, mergedEntries); err != nil {
-			pendingErr = errors.Join(pendingErr, err)
+		if packErr := s.flushPackedRecords(ctx, shardID, packedRecords, currentEntries, updates, mergedEntries); packErr != nil {
+			pendingErr = errors.Join(pendingErr, packErr)
 		}
 	}
 	remoteEntries := make(map[string]localCatalogEntry, len(updates))
@@ -321,12 +321,12 @@ func (s *Store) clearLegacyManifests(ctx context.Context, entries map[string]loc
 				return fmt.Errorf("objectstore: legacy manifest for %q is missing blob_path", key)
 			}
 			receipt := uploadIntent{Version: 2, RemotePath: legacy.BlobPath, Completed: true}
-			data, err := json.Marshal(receipt)
-			if err != nil {
-				return err
+			data, marshalErr := json.Marshal(receipt)
+			if marshalErr != nil {
+				return marshalErr
 			}
-			if err := s.bucket.Upload(ctx, s.gcReceiptPath(legacy.BlobPath), bytes.NewReader(data)); err != nil {
-				return err
+			if uploadErr := s.bucket.Upload(ctx, s.gcReceiptPath(legacy.BlobPath), bytes.NewReader(data)); uploadErr != nil {
+				return uploadErr
 			}
 		} else if !s.bucket.IsObjNotFoundErr(err) {
 			return err
@@ -361,9 +361,12 @@ func (s *Store) finalizeUploadPlans(ctx context.Context, shardID string) error {
 					published = true
 					continue
 				}
-				remote, err := s.loadRemoteEntry(ctx, member.Key)
+				remote, err := s.loadRemoteEntryDirect(ctx, member.Key, false)
 				if err == nil && remote.PublicationToken == member.PublicationToken && remote.SegmentPath == path {
 					published = true
+					continue
+				}
+				if errors.Is(err, errRemoteEntryTombstone) {
 					continue
 				}
 				if err != nil && !errors.Is(err, daramjwee.ErrNotFound) {
@@ -825,7 +828,7 @@ func partitionPendingRemoteRecords(records []pendingFlushRecord) (available, mis
 	return available, missing, nil
 }
 
-func (s *Store) resetPendingRemoteRecords(ctx context.Context, records []pendingFlushRecord) error {
+func (s *Store) resetPendingRemoteRecords(_ context.Context, records []pendingFlushRecord) error {
 	if len(records) == 0 {
 		return nil
 	}
