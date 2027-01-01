@@ -166,7 +166,7 @@ func (optionsCompatibleStore) GetStream(_ context.Context, _ string) (io.ReadClo
 }
 
 func (optionsCompatibleStore) BeginSet(_ context.Context, _ string, _ *daramjwee.Metadata) (daramjwee.WriteSink, error) {
-	return noopWriteSink{}, nil
+	return optionsCompatibleNoopWriteSink{}, nil
 }
 
 func (optionsCompatibleStore) Delete(_ context.Context, _ string) error {
@@ -177,11 +177,11 @@ func (optionsCompatibleStore) Stat(_ context.Context, _ string) (*daramjwee.Meta
 	return nil, daramjwee.ErrNotFound
 }
 
-type noopWriteSink struct{}
+type optionsCompatibleNoopWriteSink struct{}
 
-func (noopWriteSink) Write(p []byte) (int, error) { return len(p), nil }
-func (noopWriteSink) Close() error                { return nil }
-func (noopWriteSink) Abort() error                { return nil }
+func (optionsCompatibleNoopWriteSink) Write(p []byte) (int, error) { return len(p), nil }
+func (optionsCompatibleNoopWriteSink) Close() error                { return nil }
+func (optionsCompatibleNoopWriteSink) Abort() error                { return nil }
 
 type optionsCompatibleNoopFetcher struct{}
 

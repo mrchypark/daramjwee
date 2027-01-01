@@ -32,3 +32,4 @@ examples/**/config_prod.yaml
 bench_results.txt
 coverage.outtests.test
 *.test
+go.work.sum

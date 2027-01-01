@@ -1,0 +1,9 @@
+go 1.26.1
+
+use (
+	.
+	./examples
+	./pkg/store/adapter
+	./pkg/store/objectstore
+	./tests
+)

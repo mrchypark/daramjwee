@@ -22,22 +22,41 @@ jobs:
         go-version: '1.26.1'
         cache: true
 
-    - name: Run golangci-lint
+    - name: Run golangci-lint (root & submodules)
       uses: golangci/golangci-lint-action@v9
       with:
         version: v2.16
+        args: --config=.golangci.yml
 
-    - name: Run tests with race detector and coverage
-      run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
+    - name: Run golangci-lint on submodules
+      run: |
+        for mod in pkg/store/objectstore pkg/store/adapter tests; do
+          echo "=== golangci-lint $mod ==="
+          (cd "$mod" && golangci-lint run --config "$GITHUB_WORKSPACE/.golangci.yml")
+        done
+
+    - name: Run root standalone tests (GOWORK=off)
+      run: GOWORK=off go test -race -coverprofile=coverage.out -covermode=atomic ./...
+
+    - name: Run submodule tests with race detector
+      run: |
+        for mod in pkg/store/objectstore pkg/store/adapter tests examples; do
+          echo "=== go test -race $mod ==="
+          (cd "$mod" && go test -race ./...)
+        done
 
     - name: Run stress tests with race detector
       # -tags=stress 플래그를 추가하여 스트레스 테스트를 실행합니다.
       # 이 테스트들은 시간이 더 오래 걸릴 수 있습니다.
-      run: go test -race -tags=stress ./...
+      run: |
+        go test -race -tags=stress ./...
+        (cd tests && go test -race -tags=stress ./...)
 
     - name: Run race tests with race detector
       # -tags=race 플래그를 추가하여 레이스 테스트를 실행합니다.
-      run: go test -race -tags=race ./...
+      run: |
+        go test -race -tags=race ./...
+        (cd tests && go test -race -tags=race ./...)
 
     - name: Run benchmarks
       run: |
