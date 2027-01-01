@@ -211,6 +211,10 @@ func TestStore_CleanupCatalogFailureKeepsPlanForSameProcessRetry(t *testing.T) {
 	writePendingObject(t, store, "cleanup-catalog-retry", "payload")
 
 	originalUpdate := store.updateCatalog
+	baseUpdate := originalUpdate
+	if baseUpdate == nil {
+		baseUpdate = store.catalog.Update
+	}
 	fail := true
 	store.updateCatalog = func(key string, fn func(localCatalogEntry, bool) (localCatalogEntry, bool)) (bool, error) {
 		current, exists := store.catalog.Get(key)
@@ -219,7 +223,7 @@ func TestStore_CleanupCatalogFailureKeepsPlanForSameProcessRetry(t *testing.T) {
 			fail = false
 			return false, errors.New("cleanup catalog failed")
 		}
-		return originalUpdate(key, fn)
+		return baseUpdate(key, fn)
 	}
 	require.ErrorContains(t, store.flushPending(ctx), "cleanup catalog failed")
 	require.Len(t, store.catalog.UploadPlans(), 1)

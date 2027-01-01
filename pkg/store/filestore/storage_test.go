@@ -1519,3 +1519,142 @@ func TestLockedReadCloserDoubleClose(t *testing.T) {
 	_ = lrc.Close()
 	assert.Equal(t, 1, unlockCalled, "unlock should not be called again on second Close")
 }
+
+func TestFileStore_NewWithNilLoggerDoesNotPanic(t *testing.T) {
+	fs, err := New(t.TempDir(), nil, WithCapacity(1))
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	w, err := fs.BeginSet(ctx, "k", &daramjwee.Metadata{CacheTag: "v1"})
+	require.NoError(t, err)
+	_, err = w.Write([]byte("hello world"))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+}
+
+func TestFileStore_LongKeyExceeding255Bytes(t *testing.T) {
+	dir := t.TempDir()
+	fs, err := New(dir, log.NewNopLogger())
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	longKey := strings.Repeat("a", 300)
+	w, err := fs.BeginSet(ctx, longKey, &daramjwee.Metadata{CacheTag: "long-v1"})
+	require.NoError(t, err)
+	_, err = w.Write([]byte("long-key-payload"))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	r, meta, err := fs.GetStream(ctx, longKey)
+	require.NoError(t, err)
+	got, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	assert.Equal(t, "long-key-payload", string(got))
+	assert.Equal(t, "long-v1", meta.CacheTag)
+
+	// Reopen and verify size accounting and lookup survive restart.
+	fs2, err := New(dir, log.NewNopLogger())
+	require.NoError(t, err)
+	assert.Contains(t, fs2.fileSizes, longKey)
+
+	stat, err := fs2.Stat(ctx, longKey)
+	require.NoError(t, err)
+	assert.Equal(t, "long-v1", stat.CacheTag)
+
+	require.NoError(t, fs2.Delete(ctx, longKey))
+	_, _, err = fs2.GetStream(ctx, longKey)
+	assert.ErrorIs(t, err, daramjwee.ErrNotFound)
+}
+
+func TestFileStore_UpdateAfterSetDoesNotOrphanSkippedSelfKey(t *testing.T) {
+	p := policy.NewS3FIFO(100, 10) // smallCapacity = 10 bytes
+	fs, err := New(t.TempDir(), log.NewNopLogger(), WithCapacity(100), WithEviction(p))
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	// Write an item > smallCapacity (header + body > 10B, <= 100B).
+	// S3FIFO.Evict() will immediately suggest evicting "first".
+	w1, err := fs.BeginSet(ctx, "first", &daramjwee.Metadata{CacheTag: "v1"})
+	require.NoError(t, err)
+	_, err = w1.Write([]byte("01234567890123456789"))
+	require.NoError(t, err)
+	require.NoError(t, w1.Close())
+
+	// Write a second large item that exceeds total capacity: "first" must still be tracked
+	// in policy and evicted (not orphaned forever).
+	w2, err := fs.BeginSet(ctx, "second", &daramjwee.Metadata{CacheTag: "v2"})
+	require.NoError(t, err)
+	_, err = w2.Write([]byte(strings.Repeat("x", 80)))
+	require.NoError(t, err)
+	require.NoError(t, w2.Close())
+
+	_, _, err = fs.GetStream(ctx, "first")
+	assert.ErrorIs(t, err, daramjwee.ErrNotFound, "skipped self-evict key must be re-added to policy so it can be evicted later")
+}
+
+func TestFileStore_GetStreamAtomicModeDoesNotBlockConcurrentWriter(t *testing.T) {
+	fs, err := New(t.TempDir(), log.NewNopLogger())
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	w1, err := fs.BeginSet(ctx, "k", &daramjwee.Metadata{CacheTag: "v1"})
+	require.NoError(t, err)
+	_, err = w1.Write([]byte("v1-body"))
+	require.NoError(t, err)
+	require.NoError(t, w1.Close())
+
+	// Hold an open reader without closing it yet.
+	r1, _, err := fs.GetStream(ctx, "k")
+	require.NoError(t, err)
+	defer r1.Close()
+
+	// Concurrent writer on the same key must complete promptly without blocking on r1.
+	done := make(chan error, 1)
+	go func() {
+		w2, err := fs.BeginSet(ctx, "k", &daramjwee.Metadata{CacheTag: "v2"})
+		if err != nil {
+			done <- err
+			return
+		}
+		if _, err := w2.Write([]byte("v2-body")); err != nil {
+			_ = w2.Abort()
+			done <- err
+			return
+		}
+		done <- w2.Close()
+	}()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("writer blocked on open atomic-mode GetStream reader")
+	}
+
+	got1, err := io.ReadAll(r1)
+	require.NoError(t, err)
+	assert.Equal(t, "v1-body", string(got1))
+}
+
+func TestFileStore_InitializeCurrentSizeCountsNestedLegacyFiles(t *testing.T) {
+	dir := t.TempDir()
+	nestedPath := filepath.Join(dir, "nested", "sub", "item")
+	require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o755))
+
+	// Write a valid legacy cache file in a nested subdirectory.
+	metaJSON := []byte(`{"CacheTag":"legacy-nested","IsNegative":false,"CachedAt":"0001-01-01T00:00:00Z"}`)
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(metaJSON)))
+	payload := make([]byte, 0, len(lenBuf)+len(metaJSON)+len("nested-body"))
+	payload = append(payload, lenBuf[:]...)
+	payload = append(payload, metaJSON...)
+	payload = append(payload, []byte("nested-body")...)
+	require.NoError(t, os.WriteFile(nestedPath, payload, 0o644))
+
+	fs, err := New(dir, log.NewNopLogger())
+	require.NoError(t, err)
+
+	assert.Equal(t, int64(len(payload)), fs.currentSize, "nested legacy file size must be counted on startup")
+	assert.Contains(t, fs.fileSizes, "nested/sub/item")
+}

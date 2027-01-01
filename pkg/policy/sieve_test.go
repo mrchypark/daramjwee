@@ -270,6 +270,30 @@ func TestSieve_Churn_Randomized(t *testing.T) {
 	t.Logf("SIEVE Churn test completed with final cache size: %d", p.ll.Len())
 }
 
+func TestSieve_AddExistingAtHandDoesNotTeleportHand(t *testing.T) {
+	p := NewSieve().(*Sieve)
+	// List order front->back: D, C, B, A
+	p.Add("A", 1)
+	p.Add("B", 1)
+	p.Add("C", 1)
+	p.Add("D", 1)
+
+	// Evict A (back) -> hand should now point to B.
+	assert.Equal(t, []string{"A"}, p.Evict())
+	if assert.NotNil(t, p.hand) {
+		assert.Equal(t, "B", p.hand.Value.(*sieveEntry).key)
+	}
+
+	// Updating B moves B to front; hand must NOT teleport to front (B).
+	// Hand should advance past B to C so next Evict checks C (not wrapping around).
+	p.Add("B", 2)
+	assert.Equal(t, "B", p.ll.Front().Value.(*sieveEntry).key)
+	if assert.NotNil(t, p.hand) {
+		assert.Equal(t, "C", p.hand.Value.(*sieveEntry).key)
+	}
+	assert.Equal(t, []string{"C"}, p.Evict())
+}
+
 // BenchmarkSieve_Churn measures the overall performance of the SIEVE policy
 // under frequent Add/Remove/Touch operations.
 func BenchmarkSieve_Churn(b *testing.B) {

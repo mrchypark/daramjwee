@@ -98,3 +98,46 @@ func (c *countingCloser) Close() error {
 	c.closeCount.Add(1)
 	return nil
 }
+
+type writerToSpy struct {
+	data         []byte
+	writeToCalls atomic.Int32
+}
+
+func (s *writerToSpy) Read(p []byte) (int, error) {
+	return 0, io.EOF
+}
+
+func (s *writerToSpy) WriteTo(w io.Writer) (int64, error) {
+	s.writeToCalls.Add(1)
+	n, err := w.Write(s.data)
+	return int64(n), err
+}
+
+func (s *writerToSpy) Close() error { return nil }
+
+func TestOutcomeReader_FinishesSessionOnEOFAndForwardsWriteTo(t *testing.T) {
+	t.Run("EOF finishes session without Close", func(t *testing.T) {
+		var cancelCount atomic.Int32
+		session := newReadSession(nil, func() { cancelCount.Add(1) }, nil)
+		r := newOutcomeReader(&countingCloser{closeCount: new(atomic.Int32)}, session)
+
+		buf := make([]byte, 8)
+		_, err := r.Read(buf)
+		require.ErrorIs(t, err, io.EOF)
+		require.Equal(t, int32(1), cancelCount.Load(), "session should finish immediately on io.EOF")
+	})
+
+	t.Run("WriteTo forwards to underlying WriterTo and finishes session", func(t *testing.T) {
+		var cancelCount atomic.Int32
+		session := newReadSession(nil, func() { cancelCount.Add(1) }, nil)
+		spy := &writerToSpy{data: []byte("hello")}
+		r := newOutcomeReader(spy, session)
+
+		n, err := io.Copy(io.Discard, r)
+		require.NoError(t, err)
+		require.Equal(t, int64(5), n)
+		require.Equal(t, int32(1), spy.writeToCalls.Load(), "outcomeReader must forward io.WriterTo")
+		require.Equal(t, int32(1), cancelCount.Load(), "session should finish after WriteTo completes")
+	})
+}

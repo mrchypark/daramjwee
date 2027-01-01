@@ -44,6 +44,19 @@ func NewSieve() daramjwee.EvictionPolicy {
 // If it's a new item, it's added to the front with visited set to false.
 func (p *Sieve) Add(key string, size int64) {
 	if elem, ok := p.cache[key]; ok {
+		// Advance hand before moving elem to front so hand does not teleport to head.
+		if elem == p.hand {
+			if p.ll.Len() == 1 {
+				p.hand = nil
+			} else {
+				prev := elem.Prev()
+				if prev == nil {
+					p.hand = p.ll.Back()
+				} else {
+					p.hand = prev
+				}
+			}
+		}
 		// Item already exists, update and move to front.
 		p.ll.MoveToFront(elem)
 		entry, _ := elem.Value.(*sieveEntry)
@@ -90,11 +103,11 @@ func (p *Sieve) Evict() []string {
 		victimElem = p.ll.Back()
 	}
 
-	// Limit the scan to at most 2 full passes to bound worst-case latency.
-	// After 2 passes, all items will have had their visited flag reset at least once.
-	// If we still haven't found a victim, force-evict the element at the hand position.
+	// Limit the scan to at most 2 full passes and a constant step bound to bound worst-case latency.
+	const maxSteps = 128
 	maxPasses := 2
 	passCount := 0
+	steps := 0
 	startPos := victimElem
 	secondPassStart := false
 
@@ -104,6 +117,10 @@ func (p *Sieve) Evict() []string {
 		if entry.visited {
 			// Give it another chance: set visited to false and move to the next candidate.
 			entry.visited = false
+			steps++
+			if steps >= maxSteps {
+				break
+			}
 			prev := victimElem.Prev()
 			if prev == nil {
 				// If at the beginning of the list, wrap around to the end.

@@ -24,6 +24,7 @@ type cacheGroup struct {
 	rt     runtime.Runtime
 
 	closed         atomic.Bool
+	closeOnce      sync.Once
 	registrationMu sync.Mutex
 	mu             sync.Mutex
 	cond           *sync.Cond
@@ -147,31 +148,30 @@ func (g *cacheGroup) NewCache(name string, opts ...Option) (Cache, error) {
 }
 
 func (g *cacheGroup) Close() {
-	g.registrationMu.Lock()
-	if g.closed.Swap(true) {
+	g.closeOnce.Do(func() {
+		g.registrationMu.Lock()
+		g.closed.Store(true)
 		g.registrationMu.Unlock()
-		return
-	}
-	g.registrationMu.Unlock()
-	g.mu.Lock()
-	for g.constructing > 0 {
-		g.cond.Wait()
-	}
-	caches := make([]*DaramjweeCache, 0, len(g.caches))
-	for _, cache := range g.caches {
-		if cache != nil {
-			caches = append(caches, cache)
+		g.mu.Lock()
+		for g.constructing > 0 {
+			g.cond.Wait()
 		}
-	}
-	g.mu.Unlock()
-
-	if g.rt != nil {
-		if err := g.rt.Shutdown(g.cfg.CloseTimeout); err != nil {
-			_ = level.Warn(g.logger).Log("msg", "cache group shutdown failed", "err", err)
+		caches := make([]*DaramjweeCache, 0, len(g.caches))
+		for _, cache := range g.caches {
+			if cache != nil {
+				caches = append(caches, cache)
+			}
 		}
-	}
+		g.mu.Unlock()
 
-	for _, cache := range caches {
-		cache.Close()
-	}
+		if g.rt != nil {
+			if err := g.rt.Shutdown(g.cfg.CloseTimeout); err != nil {
+				_ = level.Warn(g.logger).Log("msg", "cache group shutdown failed", "err", err)
+			}
+		}
+
+		for _, cache := range caches {
+			cache.Close()
+		}
+	})
 }

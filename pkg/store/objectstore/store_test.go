@@ -181,3 +181,47 @@ func TestStore_InitErrorPreservesUnderlyingFilesystemFailure(t *testing.T) {
 	require.Error(t, store.initErr)
 	assert.Contains(t, store.initErr.Error(), file.Name())
 }
+
+func TestStore_OwnsObjectPathIncludesGCReceipts(t *testing.T) {
+	store := New(objstore.NewInMemBucket(), log.NewNopLogger(), WithDir(t.TempDir()), WithPrefix("prod/cache"))
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	assert.True(t, store.OwnsObjectPath("prod/cache/gc-receipts/00/receipt.json"))
+	assert.False(t, store.OwnsObjectPath("other/gc-receipts/00/receipt.json"))
+}
+
+func TestStore_WriterConcurrentWriteAndAbortNoRace(t *testing.T) {
+	store := New(objstore.NewInMemBucket(), log.NewNopLogger(), WithDir(t.TempDir()))
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	ctx := context.Background()
+	for i := 0; i < 20; i++ {
+		w, err := store.BeginSet(ctx, "race-key", &daramjwee.Metadata{CacheTag: "v1"})
+		require.NoError(t, err)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = w.Write([]byte("payload-bytes"))
+		}()
+		_ = w.Abort()
+		<-done
+	}
+}
+
+func TestCheckpointCache_ConcurrentColdReadsBothPopulate(t *testing.T) {
+	cc := newCheckpointCache(1<<20, time.Minute, time.Now)
+	epochA := cc.entryReadEpoch("key-a")
+	epochB := cc.entryReadEpoch("key-b")
+
+	cc.setEntryIfEpoch("key-a", &checkpointEntry{SegmentPath: "seg-a"}, 32, epochA)
+	cc.setEntryIfEpoch("key-b", &checkpointEntry{SegmentPath: "seg-b"}, 32, epochB)
+
+	entryA, existsA, cachedA := cc.GetEntry("key-a")
+	require.True(t, cachedA && existsA)
+	assert.Equal(t, "seg-a", entryA.SegmentPath)
+
+	entryB, existsB, cachedB := cc.GetEntry("key-b")
+	require.True(t, cachedB && existsB)
+	assert.Equal(t, "seg-b", entryB.SegmentPath)
+}

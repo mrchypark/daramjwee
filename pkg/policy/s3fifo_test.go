@@ -282,6 +282,13 @@ func TestS3FIFO_Churn(t *testing.T) {
 	t.Logf("S3-FIFO Churn test completed with final cache size: %d", len(p.cache))
 }
 
+func TestS3FIFO_SmallCapacityMinimumOne(t *testing.T) {
+	p := NewS3FIFO(5, 10).(*S3FIFO)
+	if p.smallCapacity < 1 {
+		t.Fatalf("expected smallCapacity >= 1 for positive totalCapacity, got %d", p.smallCapacity)
+	}
+}
+
 // BenchmarkS3FIFO_Churn measures the overall performance of the S3-FIFO policy
 // under frequent Add/Remove/Touch operations.
 func BenchmarkS3FIFO_Churn(b *testing.B) {

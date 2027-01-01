@@ -101,14 +101,14 @@ func Open(dir string) (*Catalog, error) {
 		if !os.IsNotExist(err) {
 			return nil, err
 		}
-		if err := os.WriteFile(markerPath, []byte(markerClean), 0o644); err != nil {
-			return nil, err
+		if writeErr := os.WriteFile(markerPath, []byte(markerClean), 0o600); writeErr != nil {
+			return nil, writeErr
 		}
-		if err := syncPath(markerPath); err != nil {
-			return nil, err
+		if syncErr := syncPath(markerPath); syncErr != nil {
+			return nil, syncErr
 		}
-		if err := syncDirFn(dir); err != nil {
-			return nil, err
+		if dirErr := syncDirFn(dir); dirErr != nil {
+			return nil, dirErr
 		}
 	} else if string(marker) != markerClean {
 		return nil, fmt.Errorf("%w: recovery marker %q is not clean", ErrAmbiguousCommit, markerPath)
@@ -301,8 +301,9 @@ func (c *Catalog) UpdateManyIfWithPlans(expected, updates map[string]Entry, plan
 	}
 
 	previous := make(map[string]Entry, len(updates))
+	existed := make(map[string]bool, len(updates))
 	for key, next := range updates {
-		previous[key] = c.entries[key]
+		previous[key], existed[key] = c.entries[key]
 		c.entries[key] = next
 	}
 	previousPlans := make(map[string]UploadPlan, len(planUpdates)+len(planDeletes))
@@ -320,7 +321,11 @@ func (c *Catalog) UpdateManyIfWithPlans(expected, updates map[string]Entry, plan
 	if committed, err := c.persistLocked(); err != nil {
 		restore := func() {
 			for key, prev := range previous {
-				c.entries[key] = prev
+				if existed[key] {
+					c.entries[key] = prev
+				} else {
+					delete(c.entries, key)
+				}
 			}
 			for path, prev := range previousPlans {
 				if existedPlans[path] {
@@ -330,8 +335,82 @@ func (c *Catalog) UpdateManyIfWithPlans(expected, updates map[string]Entry, plan
 				}
 			}
 		}
-		visible, err := c.finishPersistLocked(committed, err, restore)
-		return visible, err
+		var persistErr error
+		visible, persistErr := c.finishPersistLocked(committed, err, restore)
+		return visible, persistErr
+	}
+	return true, nil
+}
+
+// BatchEditor records entry mutations for a single batched catalog persist.
+type BatchEditor struct {
+	entries  map[string]Entry
+	previous map[string]Entry
+	existed  map[string]bool
+	changed  bool
+}
+
+func (b *BatchEditor) Get(key string) (Entry, bool) {
+	entry, ok := b.entries[key]
+	return entry, ok
+}
+
+func (b *BatchEditor) Set(key string, entry Entry) {
+	prev, ok := b.entries[key]
+	if ok && prev == entry {
+		return
+	}
+	b.recordOriginal(key, prev, ok)
+	b.entries[key] = entry
+	b.changed = true
+}
+
+func (b *BatchEditor) Delete(key string) {
+	prev, ok := b.entries[key]
+	if !ok {
+		return
+	}
+	b.recordOriginal(key, prev, ok)
+	delete(b.entries, key)
+	b.changed = true
+}
+
+func (b *BatchEditor) recordOriginal(key string, prev Entry, ok bool) {
+	if b.existed == nil {
+		b.previous = make(map[string]Entry)
+		b.existed = make(map[string]bool)
+	}
+	if _, tracked := b.existed[key]; !tracked {
+		b.previous[key] = prev
+		b.existed[key] = ok
+	}
+}
+
+// BatchUpdate applies a batch of mutations to entries and persists once if any
+// entry changed. On pre-commit failure, all mutated entries are rolled back.
+func (c *Catalog) BatchUpdate(fn func(*BatchEditor)) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.syncPendingDirLocked(); err != nil {
+		return false, err
+	}
+	editor := &BatchEditor{entries: c.entries}
+	fn(editor)
+	if !editor.changed {
+		return false, nil
+	}
+	if committed, err := c.persistLocked(); err != nil {
+		restore := func() {
+			for key, existed := range editor.existed {
+				if existed {
+					c.entries[key] = editor.previous[key]
+				} else {
+					delete(c.entries, key)
+				}
+			}
+		}
+		visible, persistErr := c.finishPersistLocked(committed, err, restore)
+		return visible, persistErr
 	}
 	return true, nil
 }
@@ -385,20 +464,20 @@ func (c *Catalog) Delete(key string) error {
 }
 
 func (c *Catalog) persistLocked() (bool, error) {
-	if err := c.writeMarkerLocked(markerActive); err != nil {
-		return c.failBeforeCommitLocked(err)
-	}
-
 	data, err := json.Marshal(snapshot{Magic: snapshotMagic, FormatVersion: currentSnapshotFormat, Entries: c.entries, UploadPlans: c.uploadPlans})
 	if err != nil {
-		return c.failBeforeCommitLocked(err)
+		return false, err
 	}
 
 	tmpPath := c.path + ".tmp"
 	if err := writeFileFn(tmpPath, data, 0o644); err != nil {
-		return c.failBeforeCommitLocked(err)
+		return false, err
 	}
 	if err := syncPathFn(tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return false, err
+	}
+	if err := c.writeMarkerLocked(markerActive); err != nil {
 		_ = os.Remove(tmpPath)
 		return c.failBeforeCommitLocked(err)
 	}

@@ -93,7 +93,6 @@ type Store struct {
 	checkpointCache     *checkpointCache
 	catalog             *internalcatalog.Catalog
 	updateCatalog       func(string, func(localCatalogEntry, bool) (localCatalogEntry, bool)) (bool, error)
-	updateCatalogManyIf func(map[string]localCatalogEntry, map[string]localCatalogEntry) (bool, error)
 	updateCatalogState  func(map[string]localCatalogEntry, map[string]localCatalogEntry, map[string]uploadPlan, []string) (bool, error)
 	syncCatalog         func() error
 	lockManager         *stripedlock.Manager
@@ -111,6 +110,7 @@ type Store struct {
 	remoteState         contextSemaphore
 	pendingShards       map[string]struct{}
 	flushScheduled      bool
+	flushTimer          *time.Timer
 	flushRetryDelay     time.Duration
 	scheduleFlushAfter  func(time.Duration, func())
 	afterAutoFlushCheck func()
@@ -185,9 +185,6 @@ func New(bucket objstore.Bucket, logger log.Logger, opts ...Option) *Store {
 		remoteState:        newContextSemaphore(),
 		autoFlush:          true,
 		now:                time.Now,
-		scheduleFlushAfter: func(delay time.Duration, run func()) {
-			time.AfterFunc(delay, run)
-		},
 		openSegmentWriter: func(root, shard, segmentID string) (segmentWriter, error) {
 			return segment.Open(root, shard, segmentID)
 		},
@@ -199,8 +196,6 @@ func New(bucket objstore.Bucket, logger log.Logger, opts ...Option) *Store {
 		return store.now()
 	})
 	if cat != nil {
-		store.updateCatalog = cat.Update
-		store.updateCatalogManyIf = cat.UpdateManyIf
 		store.updateCatalogState = cat.UpdateManyIfWithPlans
 		store.syncCatalog = cat.Sync
 	}
@@ -254,6 +249,10 @@ func (s *Store) Close() error {
 
 		s.flushMu.Lock()
 		s.autoFlush = false
+		if s.flushTimer != nil {
+			s.flushTimer.Stop()
+			s.flushTimer = nil
+		}
 		s.flushMu.Unlock()
 		s.writers.Wait()
 
@@ -307,8 +306,8 @@ func (s *Store) GetStream(ctx context.Context, key string) (io.ReadCloser, *dara
 		if !errors.Is(err, daramjwee.ErrNotFound) {
 			return nil, nil, err
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, nil, ctxErr
 		}
 		m, manifestErr := s.loadManifest(ctx, key)
 		if manifestErr != nil {
@@ -382,9 +381,6 @@ func (s *Store) openCurrentLocalEntry(ctx context.Context, key string) (io.ReadC
 		recheckStream, recheckErr := s.openLocalEntry(recheckEntry)
 		if recheckErr == nil {
 			return recheckStream, daramjwee.CloneMetadata(&recheckEntry.Metadata), true, localCatalogEntry{}, nil
-		}
-		if os.IsNotExist(recheckErr) {
-			return nil, nil, false, localCatalogEntry{}, uncertainRead(ctx, recheckErr)
 		}
 		return nil, nil, false, localCatalogEntry{}, uncertainRead(ctx, recheckErr)
 	}
@@ -564,7 +560,7 @@ func (s *Store) loadManifest(ctx context.Context, key string) (*manifest, error)
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, uncertainRead(ctx, fmt.Errorf("objectstore: decode manifest for %q: %w", key, err))
 	}
-	s.manifestCache.Set(key, &m)
+	s.manifestCache.SetWithSize(key, &m, int64(len(data)))
 	return &m, nil
 }
 
@@ -742,7 +738,7 @@ func (s *Store) OwnsObjectPath(name string) bool {
 		name = strings.TrimPrefix(name, prefix+"/")
 	}
 
-	for _, root := range []string{"manifests", "entries", "uploads", "blobs", "segments", "checkpoints"} {
+	for _, root := range []string{"manifests", "entries", "uploads", "blobs", "segments", "checkpoints", "gc-receipts"} {
 		if name == root || strings.HasPrefix(name, root+"/") {
 			return true
 		}

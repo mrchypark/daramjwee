@@ -42,15 +42,15 @@ func (c *DaramjweeCache) handleTopTierHit(requestCtx context.Context, key string
 // stale-hit refresh from the pre-read generation snapshot. When the snapshot
 // coordinator still exists, it is retained and its generation is used so any
 // write committed after the snapshot invalidates the refresh. When no
-// coordinator existed at snapshot time, the refresh is gated on generation 0
-// of a newly created coordinator, which preserves the same invalidation
-// semantics against a concurrent first write.
+// coordinator existed at snapshot time (or it was evicted after a commit),
+// the refresh is gated on snapGen against a coordinator initialized from the
+// key's last evicted generation, preventing ABA across coordinator eviction.
 func (c *DaramjweeCache) staleGenerationFromSnapshot(key string, snapCoord *writeCoordinator, snapGen uint64) *topWriteGeneration {
 	if snapCoord != nil && snapCoord.retainReference() {
 		return &topWriteGeneration{coord: snapCoord, generation: snapGen}
 	}
 	coord := c.topWrites.coordinator(key)
-	return &topWriteGeneration{coord: coord, generation: 0}
+	return &topWriteGeneration{coord: coord, generation: snapGen}
 }
 
 func (c *DaramjweeCache) handleConditionalTopTierHit(requestCtx context.Context, key string, fetcher Fetcher, stream io.ReadCloser, meta *Metadata, cancel context.CancelFunc, isStale bool, observedGeneration *topWriteGeneration) (*GetResponse, error) {
@@ -142,10 +142,12 @@ func (c *DaramjweeCache) buildLowerTierObservation(p lowerTierHitParams, meta *M
 func (c *DaramjweeCache) planLowerTierHit(p lowerTierHitParams, meta *Metadata, isStale bool) ReadPlan {
 	obs, validity := c.buildLowerTierObservation(p, meta, isStale)
 	plan := (&Planner{}).plan(obs, validity)
-	c.debugLog("msg", "planner observation", "key", p.key, "tier_index", p.tierIndex,
-		"source", obs.Source, "freshness", obs.Freshness, "admission", obs.Admission,
-		"generation_validity", validity, "reply", plan.Reply, "body", plan.Body,
-		"publish", plan.Publish, "refresh", plan.Refresh)
+	if c.debugEnabled() {
+		c.debugLog("msg", "planner observation", "key", p.key, "tier_index", p.tierIndex,
+			"source", obs.Source, "freshness", obs.Freshness, "admission", obs.Admission,
+			"generation_validity", validity, "reply", plan.Reply, "body", plan.Body,
+			"publish", plan.Publish, "refresh", plan.Refresh)
+	}
 	return plan
 }
 
@@ -290,13 +292,9 @@ func (c *DaramjweeCache) handleMiss(requestCtx, setupCtx context.Context, key st
 	}
 
 	for {
-		lead, ok := c.missLeads.current(key)
-		if !ok {
-			become, becameLeader := c.missLeads.tryLead(key)
-			if !becameLeader {
-				continue
-			}
-			return c.handleMissAsLeader(requestCtx, setupCtx, key, req, fetcher, cancel, expectedGeneration, true, become)
+		lead, becameLeader := c.missLeads.tryLead(key)
+		if becameLeader {
+			return c.handleMissAsLeader(requestCtx, setupCtx, key, req, fetcher, cancel, expectedGeneration, true, lead)
 		}
 
 		if lead.wait(setupCtx) {
@@ -359,11 +357,14 @@ func (c *DaramjweeCache) serveMissWaiterFromTop(requestCtx, setupCtx context.Con
 // visible or aborts) and release the leader registration at the same point;
 // non-body responses and errors signal and release immediately.
 func (c *DaramjweeCache) handleMissAsLeader(requestCtx, setupCtx context.Context, key string, req GetRequest, fetcher Fetcher, cancel context.CancelFunc, expectedGeneration *topWriteGeneration, higherTiersClean bool, lead *missLead) (*GetResponse, error) {
+	releaseLead := func() {
+		c.missLeads.release(key, lead)
+		lead.signal()
+	}
 	if lead != nil {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				lead.signal()
-				c.missLeads.release(key, lead)
+				releaseLead()
 				panic(recovered)
 			}
 		}()
@@ -373,14 +374,10 @@ func (c *DaramjweeCache) handleMissAsLeader(requestCtx, setupCtx context.Context
 		return resp, err
 	}
 	if err != nil || resp == nil || resp.Body == nil {
-		lead.signal()
-		c.missLeads.release(key, lead)
+		releaseLead()
 		return resp, err
 	}
-	resp.Body = newCancelOnCloseReadCloser(resp.Body, func() {
-		lead.signal()
-		c.missLeads.release(key, lead)
-	})
+	resp.Body = newEOFCloseReadCloser(resp.Body, releaseLead)
 	return resp, nil
 }
 

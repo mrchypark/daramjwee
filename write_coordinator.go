@@ -1,6 +1,7 @@
 package daramjwee
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"sync"
@@ -10,8 +11,63 @@ import (
 
 var ErrTopWriteInvalidated = errors.New("daramjwee: top-tier write invalidated")
 
+const maxEvictedGenerations = 65536
+
+type evictedGenEntry struct {
+	key string
+	gen uint64
+}
+
 type topWriteManager struct {
-	coords sync.Map
+	coords       sync.Map
+	hasEvicted   atomic.Bool
+	evictedMu    sync.RWMutex
+	evicted      map[string]*list.Element
+	evictedOrder *list.List
+}
+
+func (m *topWriteManager) evictedGeneration(key string) uint64 {
+	if !m.hasEvicted.Load() {
+		return 0
+	}
+	m.evictedMu.RLock()
+	elem, ok := m.evicted[key]
+	var gen uint64
+	if ok {
+		if entry, valid := elem.Value.(evictedGenEntry); valid {
+			gen = entry.gen
+		}
+	}
+	m.evictedMu.RUnlock()
+	return gen
+}
+
+func (m *topWriteManager) recordEvictedGenerationLocked(key string, gen uint64) {
+	if gen == 0 {
+		return
+	}
+	if m.evicted == nil {
+		m.evicted = make(map[string]*list.Element)
+		m.evictedOrder = list.New()
+	}
+	if elem, ok := m.evicted[key]; ok {
+		if existing, valid := elem.Value.(evictedGenEntry); !valid || gen > existing.gen {
+			elem.Value = evictedGenEntry{key: key, gen: gen}
+		}
+		m.evictedOrder.MoveToBack(elem)
+		return
+	}
+	if m.evictedOrder.Len() >= maxEvictedGenerations {
+		if front := m.evictedOrder.Front(); front != nil {
+			m.evictedOrder.Remove(front)
+			if evicted, valid := front.Value.(evictedGenEntry); valid {
+				delete(m.evicted, evicted.key)
+			}
+		}
+	}
+	elem := m.evictedOrder.PushBack(evictedGenEntry{key: key, gen: gen})
+	m.evicted[key] = elem
+	m.hasEvicted.Store(true)
 }
 
 type fanoutWriteManager struct {
@@ -60,12 +116,23 @@ func (m *topWriteManager) coordinator(key string) *writeCoordinator {
 			return coord
 		}
 
-		coord := &writeCoordinator{
-			manager:    m,
-			key:        key,
-			references: 1,
+		m.evictedMu.RLock()
+		var seq uint64
+		if elem, ok := m.evicted[key]; ok {
+			if entry, valid := elem.Value.(evictedGenEntry); valid {
+				seq = entry.gen
+			}
 		}
-		if _, loaded := m.coords.LoadOrStore(key, coord); !loaded {
+		coord := &writeCoordinator{
+			manager:        m,
+			key:            key,
+			references:     1,
+			nextGeneration: seq,
+		}
+		coord.committedGeneration.Store(seq)
+		_, loaded := m.coords.LoadOrStore(key, coord)
+		m.evictedMu.RUnlock()
+		if !loaded {
 			return coord
 		}
 	}
@@ -101,7 +168,15 @@ func (c *writeCoordinator) releaseReference() {
 		panic("daramjwee: released top-write coordinator too many times")
 	}
 	if c.references == 0 {
-		c.manager.coords.CompareAndDelete(c.key, c)
+		committed := c.committedGeneration.Load()
+		if committed > 0 {
+			c.manager.evictedMu.Lock()
+			c.manager.recordEvictedGenerationLocked(c.key, committed)
+			c.manager.coords.CompareAndDelete(c.key, c)
+			c.manager.evictedMu.Unlock()
+		} else {
+			c.manager.coords.CompareAndDelete(c.key, c)
+		}
 	}
 }
 
@@ -207,13 +282,13 @@ func (m *topWriteManager) currentGeneration(key string) *topWriteGeneration {
 }
 
 // snapshotGeneration returns a non-creating generation snapshot for key.
-// coord is nil when no write coordinator has ever existed for the key, in
-// which case the effective generation is 0. Callers that need a live
-// reference must retain the coordinator via retainReference.
+// coord is nil when no write coordinator currently exists for the key, in
+// which case the effective generation is the key's last evicted generation.
+// Callers that need a live reference must retain the coordinator via retainReference.
 func (m *topWriteManager) snapshotGeneration(key string) (*writeCoordinator, uint64) {
 	value, ok := m.coords.Load(key)
 	if !ok {
-		return nil, 0
+		return nil, m.evictedGeneration(key)
 	}
 	coord, _ := value.(*writeCoordinator)
 	return coord, coord.committedGeneration.Load()
@@ -264,10 +339,17 @@ func (c *writeCoordinator) reserveGenerationLocked() uint64 {
 	return generation
 }
 
+func (c *writeCoordinator) commitGenerationLocked(generation uint64) {
+	if c.committedGeneration.Load() < generation {
+		c.committedGeneration.Store(generation)
+	}
+	committed := c.committedGeneration.Load()
+	c.pruneReservationsThroughLocked(committed)
+}
+
 func (c *writeCoordinator) advanceCommittedLocked() {
 	generation := c.reserveGenerationLocked()
-	c.committedGeneration.Store(generation)
-	c.pruneReservationsThroughLocked(generation)
+	c.commitGenerationLocked(generation)
 }
 
 func (c *writeCoordinator) removeReservationLocked(generation uint64) {
@@ -624,16 +706,16 @@ func (c *DaramjweeCache) openTopWrite(ctx context.Context, key string, metadata 
 		reserve, begin = coord.reserveBestEffort, coord.beginBestEffort
 	}
 	if staging, ok := store.(StagingStore); ok {
-		generation, err := reserve(ctx, expected)
-		if err != nil {
+		generation, reserveErr := reserve(ctx, expected)
+		if reserveErr != nil {
 			coord.releaseReference()
-			return nil, err
+			return nil, reserveErr
 		}
-		sink, err := staging.BeginStagedSet(ctx, key, metadata)
-		if err != nil {
+		sink, sinkErr := staging.BeginStagedSet(ctx, key, metadata)
+		if sinkErr != nil {
 			coord.unregisterReservation(generation)
 			coord.releaseReference()
-			return nil, err
+			return nil, sinkErr
 		}
 		return &coordinatedStagedTopWriteSink{
 			sink:          sink,

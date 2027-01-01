@@ -43,6 +43,9 @@ func NewS3FIFO(totalCapacity int64, smallRatio int) daramjwee.EvictionPolicy {
 		smallRatio = 10 // Default to 10% if invalid ratio is provided.
 	}
 	smallCap := totalCapacity * int64(smallRatio) / 100
+	if totalCapacity > 0 && smallCap < 1 {
+		smallCap = 1
+	}
 	return &S3FIFO{
 		smallQueue:    list.New(),
 		mainQueue:     list.New(),
@@ -126,9 +129,12 @@ func (p *S3FIFO) Evict() []string {
 	// This prevents the second-chance mechanism from causing unbounded latency
 	// when all items have been recently accessed.
 	if p.mainQueue.Len() > 0 {
-		// Limit the scan to at most half the main queue size to prevent
-		// excessive scanning when many items have been recently accessed.
+		// Limit the scan to at most half the main queue size (capped at 128)
+		// to prevent excessive scanning when many items have been recently accessed.
 		maxScan := (p.mainQueue.Len() + 1) / 2
+		if maxScan > 128 {
+			maxScan = 128
+		}
 		scanCount := 0
 
 		// Get the oldest element in the main queue.
@@ -159,14 +165,11 @@ func (p *S3FIFO) Evict() []string {
 		}
 	}
 
-	// 3. If the main queue is empty, or if the small queue still exceeds capacity
-	//    (after trying to evict from main), evict from the small queue again.
-	if p.mainQueue.Len() == 0 || p.smallSize > p.smallCapacity {
-		if p.smallQueue.Len() > 0 {
-			elem := p.smallQueue.Back()
-			entry := p.removeElement(elem)
-			return []string{entry.key}
-		}
+	// 3. If the main queue is empty, evict from the small queue.
+	if p.smallQueue.Len() > 0 {
+		elem := p.smallQueue.Back()
+		entry := p.removeElement(elem)
+		return []string{entry.key}
 	}
 
 	return nil

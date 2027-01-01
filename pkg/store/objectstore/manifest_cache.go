@@ -41,6 +41,16 @@ func (c *manifestCache) Set(key string, value *manifest) {
 	c.ttlCache.Set(key, value, sizeBytes)
 }
 
+func (c *manifestCache) SetWithSize(key string, value *manifest, sizeBytes int64) {
+	if c == nil || value == nil {
+		return
+	}
+	if sizeBytes <= 0 {
+		sizeBytes = 1
+	}
+	c.ttlCache.Set(key, value, sizeBytes)
+}
+
 func cloneManifest(value *manifest) *manifest {
 	if value == nil {
 		return nil

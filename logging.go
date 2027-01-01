@@ -3,9 +3,15 @@ package daramjwee
 import (
 	"os"
 	"reflect"
+	"sync"
 
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
+)
+
+var (
+	diagnosticsEnabledOnce sync.Once
+	diagnosticsEnabledVal  bool
 )
 
 func isNoopLogger(logger log.Logger) bool {
@@ -67,5 +73,8 @@ func (c *DaramjweeCache) diagnosticLog(event, key string, generation uint64, key
 }
 
 func cacheDiagnosticsEnabled() bool {
-	return os.Getenv("DJ_CACHE_DIAGNOSTICS") == "1" || os.Getenv("DJ_REPRO_CACHE_STUCK") == "1"
+	diagnosticsEnabledOnce.Do(func() {
+		diagnosticsEnabledVal = os.Getenv("DJ_CACHE_DIAGNOSTICS") == "1" || os.Getenv("DJ_REPRO_CACHE_STUCK") == "1"
+	})
+	return diagnosticsEnabledVal
 }

@@ -72,7 +72,7 @@ func TestStore_ConcurrentInstancesKeepDifferentKeysInSameShard(t *testing.T) {
 	base := objstore.NewInMemBucket()
 	bucket := &checkpointRaceBucket{Bucket: base, release: make(chan struct{})}
 	keyA := "concurrent-a"
-	keyB := ""
+	var keyB string
 	for i := 0; ; i++ {
 		candidate := "concurrent-b-" + strconv.Itoa(i)
 		if shardForKey(candidate) == shardForKey(keyA) {
@@ -455,6 +455,10 @@ func TestStore_TombstoneReplayCannotOverwriteLaterRemoteWrite(t *testing.T) {
 	write(storeA, "v1")
 
 	originalUpdate := storeA.updateCatalog
+	baseUpdate := originalUpdate
+	if baseUpdate == nil {
+		baseUpdate = storeA.catalog.Update
+	}
 	failPublishCommit := true
 	storeA.updateCatalog = func(updateKey string, fn func(localCatalogEntry, bool) (localCatalogEntry, bool)) (bool, error) {
 		current, exists := storeA.catalog.Get(updateKey)
@@ -463,7 +467,7 @@ func TestStore_TombstoneReplayCannotOverwriteLaterRemoteWrite(t *testing.T) {
 			failPublishCommit = false
 			return false, errors.New("published tombstone catalog commit failed")
 		}
-		return originalUpdate(updateKey, func(localCatalogEntry, bool) (localCatalogEntry, bool) { return next, keep })
+		return baseUpdate(updateKey, func(localCatalogEntry, bool) (localCatalogEntry, bool) { return next, keep })
 	}
 	require.Error(t, storeA.Delete(ctx, key))
 	entry, ok := storeA.catalog.Get(key)

@@ -42,18 +42,12 @@ func (s *Store) Compact(ctx context.Context, olderThan time.Duration) (SweepStat
 
 	// Re-read references after fixing the candidate set. An uploader either
 	// appears in this snapshot or uploaded too late to be a candidate.
-	latest := make(map[string]struct{})
-	if err := s.collectUploadIntentPaths(ctx, latest, &SweepStats{}); err != nil {
-		return stats, err
-	}
+	// collectReachableRemotePaths already includes upload intents.
 	latestSnapshot, err := s.collectReachableRemotePaths(ctx, &SweepStats{})
 	if err != nil {
 		return stats, err
 	}
 	for name := range latestSnapshot {
-		latest[name] = struct{}{}
-	}
-	for name := range latest {
 		reachable[name] = struct{}{}
 	}
 	receipts, err := s.collectGCReceipts(ctx)
@@ -107,8 +101,8 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 			return err
 		}
 		var m manifest
-		if err := json.Unmarshal(data, &m); err != nil {
-			return err
+		if unmarshalErr := json.Unmarshal(data, &m); unmarshalErr != nil {
+			return unmarshalErr
 		}
 		if m.BlobPath == "" {
 			return fmt.Errorf("objectstore: compact: manifest %q is missing blob_path", name)
@@ -133,25 +127,25 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 			return nil
 		}
 		stats.Scanned++
-		reader, err := s.bucket.Get(ctx, name)
-		if err != nil {
-			if s.bucket.IsObjNotFoundErr(err) {
+		reader, getErr := s.bucket.Get(ctx, name)
+		if getErr != nil {
+			if s.bucket.IsObjNotFoundErr(getErr) {
 				return nil
 			}
-			return err
+			return getErr
 		}
 		defer reader.Close()
 		var entry checkpointEntry
-		if _, err := decodeCheckpointEntry(reader, &entry); err != nil {
-			return err
+		if _, decErr := decodeCheckpointEntry(reader, &entry); decErr != nil {
+			return decErr
 		}
 		base := path.Base(name)
 		if !strings.HasSuffix(base, ".json") {
 			return fmt.Errorf("objectstore: remote entry %q has an invalid name", name)
 		}
-		key, err := decodeKey(strings.TrimSuffix(base, ".json"))
-		if err != nil {
-			return fmt.Errorf("objectstore: decode remote entry key %q: %w", name, err)
+		key, keyErr := decodeKey(strings.TrimSuffix(base, ".json"))
+		if keyErr != nil {
+			return fmt.Errorf("objectstore: decode remote entry key %q: %w", name, keyErr)
 		}
 		remoteEntryKeys[key] = struct{}{}
 		if entry.Missing {
@@ -181,8 +175,8 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 		stats.Reachable++
 	}
 
-	if err := s.collectUploadIntentPaths(ctx, reachable, stats); err != nil {
-		return nil, err
+	if intentErr := s.collectUploadIntentPaths(ctx, reachable, stats); intentErr != nil {
+		return nil, intentErr
 	}
 
 	err = s.bucket.Iter(ctx, ensureDir(joinPath(s.prefix, "checkpoints")), func(name string) error {
@@ -190,18 +184,18 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 			return nil
 		}
 		stats.Scanned++
-		reader, err := s.bucket.Get(ctx, name)
-		if err != nil {
-			if s.bucket.IsObjNotFoundErr(err) {
+		reader, getErr := s.bucket.Get(ctx, name)
+		if getErr != nil {
+			if s.bucket.IsObjNotFoundErr(getErr) {
 				return nil
 			}
-			return err
+			return getErr
 		}
 		defer reader.Close()
 
 		var cp checkpoint
-		if err := decodeCheckpoint(reader, &cp); err != nil {
-			return err
+		if decErr := decodeCheckpoint(reader, &cp); decErr != nil {
+			return decErr
 		}
 		if cp.Entries == nil {
 			return fmt.Errorf("objectstore: compact: checkpoint %q is missing entries", name)
@@ -239,7 +233,7 @@ func (s *Store) collectUploadIntentPaths(ctx context.Context, reachable map[stri
 		}
 		defer reader.Close()
 		var intent uploadIntent
-		if _, err := decodeUploadIntent(reader, &intent); err != nil {
+		if err := decodeUploadIntent(reader, &intent); err != nil {
 			return fmt.Errorf("objectstore: decode upload intent %q: %w", name, err)
 		}
 		if !s.isPackedRemotePath(intent.RemotePath) && !strings.HasPrefix(intent.RemotePath, s.blobRoot()) {
@@ -273,7 +267,7 @@ func (s *Store) collectGCReceipts(ctx context.Context) (map[string]string, error
 		}
 		defer reader.Close()
 		var receipt uploadIntent
-		if _, err := decodeUploadIntent(reader, &receipt); err != nil {
+		if err := decodeUploadIntent(reader, &receipt); err != nil {
 			return fmt.Errorf("objectstore: decode GC receipt %q: %w", name, err)
 		}
 		if receipt.Version != 2 || (!receipt.Completed && !receipt.Abandoned) || receipt.RemotePath == "" || (!s.isPackedRemotePath(receipt.RemotePath) && !strings.HasPrefix(receipt.RemotePath, s.blobRoot())) {
@@ -285,12 +279,12 @@ func (s *Store) collectGCReceipts(ctx context.Context) (map[string]string, error
 	return receipts, err
 }
 
-func decodeUploadIntent(reader io.Reader, intent *uploadIntent) (int64, error) {
+func decodeUploadIntent(reader io.Reader, intent *uploadIntent) error {
 	data, err := io.ReadAll(reader)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return int64(len(data)), json.Unmarshal(data, intent)
+	return json.Unmarshal(data, intent)
 }
 
 func (s *Store) collectRemoteCandidates(ctx context.Context, root string, cutoff time.Time) ([]string, error) {

@@ -6,7 +6,7 @@ import (
 )
 
 // ErrRejected is returned by Runtime.Submit when the job was not accepted.
-// The caller must handle cleanup by calling job.Discard(DropReasonRejected).
+// The runtime invokes job.Discard(DropReasonRejected) before returning it.
 var ErrRejected = errors.New("runtime: job rejected")
 
 // ErrShutdownTimeout is returned when a cache close or shutdown times out.

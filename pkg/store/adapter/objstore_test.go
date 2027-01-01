@@ -158,3 +158,22 @@ func TestObjstoreAdapter_DeleteRemovesLegacyObjectsEvenWithCorruptMetadata(t *te
 	_, err = bucket.Get(ctx, legacyMetaPath("legacy-corrupt"))
 	require.True(t, bucket.IsObjNotFoundErr(err))
 }
+
+func TestObjstoreAdapter_ForwardsOptionalStoreInterfaces(t *testing.T) {
+	bucket := objstore.NewInMemBucket()
+	store := NewObjstoreAdapter(bucket, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	t.Cleanup(func() { require.NoError(t, store.(io.Closer).Close()) })
+
+	usesCtx, ok := store.(daramjwee.BeginSetUsesContext)
+	require.True(t, ok, "adapter must implement BeginSetUsesContext")
+	assert.True(t, usesCtx.BeginSetUsesContext())
+
+	validator, ok := store.(daramjwee.TierValidator)
+	require.True(t, ok, "adapter must implement TierValidator")
+	assert.NoError(t, validator.ValidateTier(0))
+
+	badStore := NewObjstoreAdapter(nil, log.NewNopLogger(), objectstore.WithDir(t.TempDir()))
+	badValidator, ok := badStore.(daramjwee.TierValidator)
+	require.True(t, ok)
+	assert.Error(t, badValidator.ValidateTier(0))
+}
