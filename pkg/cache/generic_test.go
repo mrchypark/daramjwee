@@ -468,3 +468,23 @@ func TestGenericCache_Config(t *testing.T) {
 		t.Errorf("Expected %+v, got %+v", config, retrieved)
 	}
 }
+
+func TestGenericCache_NilFetcherReturnsErrNilFetcher(t *testing.T) {
+	c, err := createTestCache()
+	if err != nil {
+		t.Fatalf("Failed to create cache: %v", err)
+	}
+	defer c.Close()
+
+	gc := NewGeneric[User](c)
+	ctx := context.Background()
+
+	_, err = gc.Get(ctx, "missing", nil)
+	assert.ErrorIs(t, err, daramjwee.ErrNilFetcher)
+
+	err = gc.ScheduleRefresh(ctx, "missing", nil)
+	assert.ErrorIs(t, err, daramjwee.ErrNilFetcher)
+
+	_, err = gc.GetOrSet(ctx, "missing", nil)
+	assert.ErrorIs(t, err, daramjwee.ErrNilFetcher)
+}

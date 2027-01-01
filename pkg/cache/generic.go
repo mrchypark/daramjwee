@@ -3,9 +3,10 @@ package cache
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/goccy/go-json"
 
 	"github.com/mrchypark/daramjwee"
 )
@@ -49,8 +50,12 @@ func (gf GenericFetcher[T]) Fetch(ctx context.Context, oldMetadata *daramjwee.Me
 // If the key is not found, it uses the fetcher to get the value from origin.
 func (gc *GenericCache[T]) Get(ctx context.Context, key string, fetcher GenericFetcher[T]) (T, error) {
 	var zero T
+	var f daramjwee.Fetcher
+	if fetcher != nil {
+		f = fetcher
+	}
 
-	reader, err := gc.cache.Get(ctx, key, daramjwee.GetRequest{}, fetcher)
+	reader, err := gc.cache.Get(ctx, key, daramjwee.GetRequest{}, f)
 	if err != nil {
 		return zero, err
 	}
@@ -105,7 +110,11 @@ func (gc *GenericCache[T]) Delete(ctx context.Context, key string) error {
 
 // ScheduleRefresh asynchronously refreshes a cache entry.
 func (gc *GenericCache[T]) ScheduleRefresh(ctx context.Context, key string, fetcher GenericFetcher[T]) error {
-	return gc.cache.ScheduleRefresh(ctx, key, fetcher)
+	var f daramjwee.Fetcher
+	if fetcher != nil {
+		f = fetcher
+	}
+	return gc.cache.ScheduleRefresh(ctx, key, f)
 }
 
 // Close gracefully shuts down the underlying cache.
@@ -116,6 +125,9 @@ func (gc *GenericCache[T]) Close() {
 // GetOrSet retrieves a value from cache, or sets it using the provided factory function if not found.
 // This is a convenience method that combines Get and Set operations.
 func (gc *GenericCache[T]) GetOrSet(ctx context.Context, key string, factory func() (T, *daramjwee.Metadata, error)) (T, error) {
+	if factory == nil {
+		return gc.Get(ctx, key, nil)
+	}
 	fetcher := GenericFetcher[T](func(ctx context.Context, oldMetadata *daramjwee.Metadata) (T, *daramjwee.Metadata, error) {
 		return factory()
 	})

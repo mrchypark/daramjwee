@@ -35,7 +35,11 @@ type objstoreAdapter struct {
 
 func (a *objstoreAdapter) Close() error { return a.modern.Close() }
 
-func (a *objstoreAdapter) GetStreamUsesContext() bool { return true }
+func (a *objstoreAdapter) GetStreamUsesContext() bool { return a.modern.GetStreamUsesContext() }
+
+func (a *objstoreAdapter) BeginSetUsesContext() bool { return a.modern.BeginSetUsesContext() }
+
+func (a *objstoreAdapter) ValidateTier(index int) error { return a.modern.ValidateTier(index) }
 
 func (a *objstoreAdapter) GetStream(ctx context.Context, key string) (io.ReadCloser, *daramjwee.Metadata, error) {
 	stream, meta, err := a.modern.GetStream(ctx, key)
