@@ -30,7 +30,7 @@ jobs:
 
     - name: Run golangci-lint on submodules
       run: |
-        for mod in pkg/store/objectstore pkg/store/adapter tests; do
+        for mod in pkg/store/objectstore tests; do
           echo "=== golangci-lint $mod ==="
           (cd "$mod" && golangci-lint run --config "$GITHUB_WORKSPACE/.golangci.yml")
         done
@@ -40,7 +40,7 @@ jobs:
 
     - name: Run submodule tests with race detector
       run: |
-        for mod in pkg/store/objectstore pkg/store/adapter tests examples; do
+        for mod in pkg/store/objectstore tests examples; do
           echo "=== go test -race $mod ==="
           (cd "$mod" && go test -race ./...)
         done

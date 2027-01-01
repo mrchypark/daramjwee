@@ -132,6 +132,5 @@ require (
 
 replace (
 	github.com/mrchypark/daramjwee => ..
-	github.com/mrchypark/daramjwee/pkg/store/adapter => ../pkg/store/adapter
 	github.com/mrchypark/daramjwee/pkg/store/objectstore => ../pkg/store/objectstore
 )
