@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net"
 	"net/http"
@@ -248,10 +249,26 @@ func (b *Backend) Upload(ctx context.Context, name string, r io.Reader, opts ...
 		}
 	}
 
-	// Fast path: single-shot PutObject when payload size is known and within threshold,
-	// or when conditional CAS is requested on a small payload.
+	// Fast path: single-shot PutObject when payload size is known and within threshold.
 	if cfg.ContentSize >= 0 && cfg.ContentSize <= b.singleShotThreshold {
-		input.ContentLength = aws.Int64(cfg.ContentSize)
+		if _, seekable := r.(io.ReadSeeker); !seekable {
+			buf := make([]byte, 0, cfg.ContentSize)
+			rawBuf := bytes.NewBuffer(buf)
+			if _, err := io.Copy(rawBuf, r); err != nil {
+				return err
+			}
+			data := rawBuf.Bytes()
+			input.Body = bytes.NewReader(data)
+			input.ContentLength = aws.Int64(int64(len(data)))
+			if !b.disableChecksum && !cfg.HasCRC32C {
+				var cbuf [4]byte
+				binary.BigEndian.PutUint32(cbuf[:], crc32.Checksum(data, crc32.MakeTable(crc32.Castagnoli)))
+				input.ChecksumAlgorithm = types.ChecksumAlgorithmCrc32c
+				input.ChecksumCRC32C = aws.String(base64.StdEncoding.EncodeToString(cbuf[:]))
+			}
+		} else {
+			input.ContentLength = aws.Int64(cfg.ContentSize)
+		}
 		var callOpts []func(*awss3.Options)
 		if b.unsignedPayload {
 			callOpts = append(callOpts, awss3.WithAPIOptions(v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware))
