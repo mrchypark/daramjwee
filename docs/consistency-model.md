@@ -157,5 +157,5 @@ go test -race ./...
 Run stress tests:
 
 ```bash
-go test -run TestCrashConsistency -count=100
+(cd tests && go test -run TestCrashConsistency -count=100 .)
 ```

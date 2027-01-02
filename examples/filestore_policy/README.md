@@ -165,7 +165,9 @@ You can create configuration file-based tests by referring to `config.yaml`.
 
 ```go
 // Enable debug logging
-logger := level.NewFilter(logger, level.AllowDebug())
+logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+    Level: slog.LevelDebug,
+}))
 
 // Check detailed eviction logs
 ```

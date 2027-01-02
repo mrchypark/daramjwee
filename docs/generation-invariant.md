@@ -38,16 +38,20 @@ Key X
 ```go
 func (c *DaramjweeCache) Delete(ctx context.Context, key string) error {
     coord := c.topWrites.coordinator(key)
-    
-    // Step 1: Begin delete (increments generation)
+
+    // Step 1: Begin delete (acquires commitLease, increments activeDeletes, preempts active fill)
     if err := coord.beginDelete(ctx); err != nil {
         coord.releaseReference()
         return err
     }
-    
-    // Step 2: Physical delete (bottom-up)
-    defer coord.finishDelete(topDeleteSucceeded)
-    
+
+    // Step 2: Physical delete (bottom-up); finishDelete increments generation only if topDeleteSucceeded
+    topDeleteSucceeded := false
+    defer func() {
+        coord.finishDelete(topDeleteSucceeded)
+        coord.releaseReference()
+    }()
+
     // ... delete from all tiers ...
 }
 ```
@@ -56,12 +60,12 @@ func (c *DaramjweeCache) Delete(ctx context.Context, key string) error {
 
 ```go
 func (c *DaramjweeCache) Get(ctx context.Context, key string, req GetRequest, fetcher Fetcher) (*GetResponse, error) {
-    // Capture current generation at start
+    // Tier-0 fast path uses non-creating snapshotGeneration(key).
+    // Slow path captures a counted generation reference and transfers ownership to ReadSession,
+    // which releases it in ReadSession.Finish() once the caller closes the response stream.
     topGenerationAtStart := c.currentTopWriteGeneration(key)
-    defer topGenerationAtStart.release()
-    
-    // ... lookup tiers ...
-    // Pass topGenerationAtStart to promotion functions
+    session := newReadSession(nil, cancel, topGenerationAtStart)
+    // ... lookup tiers and pass session / topGenerationAtStart to lower-tier/origin handlers ...
 }
 ```
 
@@ -93,11 +97,11 @@ Time    Goroutine A (Get)         Goroutine B (Delete)
 T1      Get(X) starts
 T2      Capture generation=5
 T3      Read from Tier 1
-T4                                Delete(X) starts
-T5                                generation → 6
-T6                                Delete Tier 1
+T4                                Delete(X) starts (activeDeletes++, preempts active fill)
+T5                                Delete Tier 1 & Tier 0
+T6                                finishDelete(true): generation → 6
 T7      Attempt promotion
-T8      Check: gen 5 != 6
+T8      Check: activeDeletes > 0 or gen 5 != 6
 T9      Discard promotion
 T10     Return data to caller
 ```
@@ -113,11 +117,11 @@ T1      Get(X) starts
 T2      Capture generation=5
 T3      Miss all tiers
 T4      Fetch from origin
-T5                                Delete(X) starts
-T6                                generation → 6
+T5                                Delete(X) starts (activeDeletes++, preempts active fill)
+T6                                Delete tiers; finishDelete(true): generation → 6
 T7      Fetch completes
 T8      Attempt publish
-T9      Check: gen 5 != 6
+T9      Check: activeDeletes > 0 or gen 5 != 6
 T10     Discard publish
 ```
 
@@ -132,16 +136,14 @@ T1      Get(X) starts             Get(X) starts
 T2      Capture generation=5      Capture generation=5
 T3      Read from Tier 1          Read from Tier 1
 T4      Attempt promotion         Attempt promotion
-T5      Acquire write lease       Wait for write lease
-T6      Check: gen 5 == 5
+T5      Reserve/begin fill        Fail fast (activeFill != nil or tryAcquireWrite fails)
+T6      (Staging: reserve gen 6;  Return ErrTopWriteInvalidated (no blocking wait)
+         non-staging: tryAcquire) Discard promotion, stream directly to caller
 T7      Commit promotion
 T8      generation → 6
-T9                                Acquire write lease
-T10                               Check: gen 5 != 6
-T11                               Discard promotion
 ```
 
-**Result**: Only one promotion succeeds.
+**Result**: Only one promotion succeeds; competing promotions fail fast without blocking on a write lease.
 
 ## Testing
 

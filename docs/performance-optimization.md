@@ -16,22 +16,12 @@ This document describes the performance optimization strategies and current benc
 
 ### 1. sync.Pool Usage
 
-daramjwee uses `sync.Pool` to reduce allocations for frequently allocated objects:
+daramjwee uses `sync.Pool` to reduce allocations for frequently allocated objects (e.g., `bufferPool` in `pkg/store/memstore`, `staleRefreshCallbackPool`, `streamTeeWriter`, and 32 KiB copy buffers):
 
 ```go
-// Metadata pool
-var metadataPool = sync.Pool{
-    New: func() any { return &Metadata{} },
-}
-
 // Buffer pool for MemStore
 var bufferPool = sync.Pool{
     New: func() any { return new(bytes.Buffer) },
-}
-
-// ByteReadCloser pool for MemStore
-var byteReadCloserPool = sync.Pool{
-    New: func() any { return &byteReadCloser{} },
 }
 
 // Stale refresh callback pool
@@ -67,21 +57,15 @@ var staleRefreshCallbackPool = sync.Pool{
 
 ## Future Optimization Opportunities
 
-### 1. Zero-Copy Reads
+### 1. Pooled `byteReadCloser` for Zero-Alloc MemStore Reads
 
-For MemStore, consider returning a read-only view of the data instead of copying:
+`MemStore.GetStream` already avoids copying the backing `e.value` byte slice, but allocates a `&byteReadCloser` wrapper per read:
 
 ```go
-// Current: copies data
+// Current: shares slice header without copying payload, allocates wrapper
 func (ms *MemStore) GetStream(...) (io.ReadCloser, *Metadata, error) {
     // ...
     return &byteReadCloser{data: e.value}, meta, nil
-}
-
-// Potential: zero-copy with reference counting
-func (ms *MemStore) GetStream(...) (io.ReadCloser, *Metadata, error) {
-    // ...
-    return &zeroCopyReader{data: &e.value, ref: &e.refCount}, meta, nil
 }
 ```
 
@@ -130,24 +114,26 @@ type cachedRequest struct {
 
 ## Profiling
 
+Because `tests/` is a separate Go submodule, run benchmark commands from inside `tests/`:
+
 ### CPU Profiling
 
 ```bash
-go test -cpuprofile=cpu.prof -bench=BenchmarkCacheGet_HotHitFresh ./tests
-go tool pprof cpu.prof
+(cd tests && go test -cpuprofile=cpu.prof -bench=BenchmarkCacheGet_HotHitFresh .)
+go tool pprof tests/cpu.prof
 ```
 
 ### Memory Profiling
 
 ```bash
-go test -memprofile=mem.prof -bench=BenchmarkCacheGet_HotHitFresh ./tests
-go tool pprof mem.prof
+(cd tests && go test -memprofile=mem.prof -bench=BenchmarkCacheGet_HotHitFresh .)
+go tool pprof tests/mem.prof
 ```
 
 ### Allocation Profiling
 
 ```bash
-go test -bench=BenchmarkCacheGet_HotHitFresh -benchmem ./tests
+(cd tests && go test -bench=BenchmarkCacheGet_HotHitFresh -benchmem .)
 ```
 
 ## Best Practices

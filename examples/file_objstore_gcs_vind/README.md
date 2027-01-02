@@ -78,6 +78,7 @@ go run .
 - `DARAMJWEE_GCS_BUCKET`
   Default: `daramjwee-gcs-local`
 
-The example uses `STORAGE_EMULATOR_HOST` internally so the Google Cloud Storage
-client and the Thanos GCS provider both target the local emulator without a
-real service account.
+The example sets `STORAGE_EMULATOR_HOST` and `GCS_EMULATOR_HOST` internally so
+the Google Cloud Storage client and the native `pkg/store/objectstore/gcs`
+backend (`WithoutAuthentication: true`) both target the local emulator without
+a real service account.

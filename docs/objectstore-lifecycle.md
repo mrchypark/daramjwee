@@ -28,10 +28,10 @@ This document describes the background flush lifecycle and shutdown behavior of 
 
 ## Write Flow
 
-1. **BeginSet/BeginStagedSet**: Creates a local catalog entry and segment file.
+1. **BeginSet**: Opens a local ingest segment writer (`openSegmentWriter`).
 2. **Write**: Streams data to the local segment file.
-3. **Close/Commit**: Marks the catalog entry as committed and enqueues a flush.
-4. **Background Flush**: Uploads segment data to the remote bucket.
+3. **Close**: Seals the segment, publishes the local catalog entry (`publishLocalEntry`), and enqueues a flush.
+4. **Background Flush**: Uploads segment/blob data to the remote backend and publishes the conditional remote entry and shard checkpoint.
 
 ## Flush Lifecycle
 
@@ -107,18 +107,18 @@ Writes that are in progress when `Close()` is called will complete normally. The
 
 ## Recovery
 
-On startup, the store recovers local state:
+On startup in `New()`, the store recovers local state:
 
-1. **Catalog Recovery**: Reads the catalog snapshot file.
-2. **Segment Recovery**: Identifies segments with pending flushes.
-3. **Auto-Flush**: If `autoFlush` is enabled, schedules flushes for pending shards.
+1. **Catalog Recovery**: `openCatalog(...)` reads the local catalog snapshot (`dataDir/catalog/snapshot.json`).
+2. **Segment Recovery**: `recoverLocalState()` sweeps orphaned local segments and populates `pendingShards` for unflushed catalog entries.
+3. **Auto-Flush**: After `protectLiveUploadPlans()`, `New()` schedules flushes for any `pendingShards` if `autoFlush` is enabled.
 
 ```go
-func (s *Store) recoverLocalState() error {
-    // 1. Read catalog snapshot
-    // 2. Identify pending segments
-    // 3. Schedule flushes if autoFlush enabled
-}
+// In New():
+// 1. cat, err := openCatalog(filepath.Join(dataDir, "catalog"))
+// 2. store.recoverLocalState()        // sweeps orphan segments & populates pendingShards
+// 3. store.protectLiveUploadPlans(...) // protects in-flight remote upload plans
+// 4. if store.autoFlush && len(store.pendingShards) > 0 { store.scheduleFlushLocked() }
 ```
 
 ## Configuration
@@ -145,8 +145,8 @@ objectstore.WithPrefix("prod/api-cache")
 
 Controls whether small objects are packed into shared segments:
 
-- **Small objects** (< threshold): Packed into shared remote segment objects
-- **Large objects** (≥ threshold): Uploaded as direct remote blobs
+- **Small objects** (≤ threshold): Packed into shared remote segment objects
+- **Large objects** (> threshold): Uploaded as direct remote blobs
 
 Recommended starting points:
 - `512 KiB ~ 1 MiB` for objectstore-only tiers
@@ -162,9 +162,9 @@ Recommended starting points:
 
 ### Logging
 
-Flush operations are logged at appropriate levels:
+Flush and compaction operations are logged via Go's standard library `*slog.Logger`:
 
 ```go
-_ = level.Warn(s.logger).Log("msg", "objectstore flush failed", "err", err)
-_ = level.Info(s.logger).Log("msg", "objectstore flush completed", "shard", shardID)
+s.logger.Warn("objectstore flush failed", "err", err)
+s.logger.Debug("objectstore compaction complete", "scanned", stats.Scanned, "reachable", stats.Reachable, "deleted", stats.Deleted, "failed", stats.Failed)
 ```

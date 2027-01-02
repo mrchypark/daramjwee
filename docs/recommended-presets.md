@@ -55,12 +55,16 @@ cache, err := daramjwee.New(logger,
 For durable remote caching:
 
 ```go
-bucket, err := objstore.NewBucket(ctx, "s3://my-bucket", logger)
+backend, err := s3.New(ctx, s3.Config{
+    Bucket: "my-bucket",
+    Region: "us-east-1",
+})
 if err != nil {
     return err
 }
+defer backend.Close()
 
-objectStore := objectstore.New(bucket, logger,
+objectStore := objectstore.New(backend, logger,
     objectstore.WithDir("/var/lib/objectstore"),
     objectstore.WithPrefix("prod/api-cache"),
     objectstore.WithPackThreshold(1<<20), // 1 MiB
@@ -83,7 +87,7 @@ For hot local + cold remote architecture:
 
 ```go
 hot := memstore.New(100*1024*1024, policy.NewLRU()) // 100MB
-cold := objectstore.New(bucket, logger,
+cold := objectstore.New(backend, logger,
     objectstore.WithDir("/var/lib/objectstore"),
     objectstore.WithPrefix("prod/cache"),
     objectstore.WithPackThreshold(1<<20),

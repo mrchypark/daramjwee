@@ -102,14 +102,17 @@ func (c *writeCoordinator) reserveWithFill(ctx context.Context, expected uint64,
 
 ```go
 func (c *DaramjweeCache) Get(ctx context.Context, key string, req GetRequest, fetcher Fetcher) (*GetResponse, error) {
-    // Phase 1: Capture generation
+    // Tier-0 fast path uses non-creating snapshotGeneration(key).
+    // Slow path captures generation and transfers ownership to ReadSession,
+    // which releases it in ReadSession.Finish() when the caller closes the stream.
     topGenerationAtStart := c.currentTopWriteGeneration(key)
-    defer topGenerationAtStart.release()
-    
-    // ... lookup tiers ...
-    
-    // Phase 2 & 3: Eligibility check and commit happen in promotion functions
-    return c.promotePositiveLowerTierHit(ctx, setupCtx, key, tierIndex, src, meta, metaToPromote, cancel, topGenerationAtStart)
+    session := newReadSession(nil, cancel, topGenerationAtStart)
+
+    // ... lookup lower tiers ...
+
+    // Phase 2 & 3: handleLowerTierHit -> planLowerTierHit -> executeLowerTierPlan
+    // (which calls promotePositiveLowerTierHit for fresh positive hits).
+    return c.handleLowerTierHit(ctx, setupCtx, key, tierIndex, src, meta, session, req, fetcher), nil
 }
 ```
 
@@ -123,11 +126,11 @@ Time    Goroutine A (Get)         Goroutine B (Delete)
 T1      Get(X) starts
 T2      Capture generation=5      [Phase 1: Read Visibility]
 T3      Read from Tier 1
-T4                                Delete(X) starts
-T5                                generation → 6
-T6                                Delete Tier 1
+T4                                Delete(X) starts (activeDeletes++, preempts active fill)
+T5                                Delete Tier 1 & Tier 0
+T6                                finishDelete(true): generation → 6
 T7      Attempt promotion         [Phase 2: Eligibility]
-T8      Check: gen 5 != 6
+T8      Check: activeDeletes > 0 or gen 5 != 6
 T9      Discard promotion
 T10     Return data to caller
 ```
@@ -143,11 +146,11 @@ T1      Get(X) starts
 T2      Capture generation=5      [Phase 1: Read Visibility]
 T3      Miss all tiers
 T4      Fetch from origin
-T5                                Delete(X) starts
-T6                                generation → 6
+T5                                Delete(X) starts (activeDeletes++, preempts active fill)
+T6                                Delete tiers; finishDelete(true): generation → 6
 T7      Fetch completes
 T8      Attempt publish           [Phase 2: Eligibility]
-T9      Check: gen 5 != 6
+T9      Check: activeDeletes > 0 or gen 5 != 6
 T10     Discard publish
 ```
 
@@ -162,16 +165,14 @@ T1      Get(X) starts             Get(X) starts
 T2      Capture generation=5      Capture generation=5    [Phase 1]
 T3      Read from Tier 1          Read from Tier 1
 T4      Attempt promotion         Attempt promotion       [Phase 2]
-T5      Acquire write lease       Wait for write lease
-T6      Check: gen 5 == 5
-T7      Commit promotion                                   [Phase 3]
+T5      Reserve/begin fill        Fail fast (activeFill != nil or tryAcquireWrite fails)
+T6      (Staging: reserve gen 6;  Return ErrTopWriteInvalidated (no blocking wait)
+         non-staging: tryAcquire) Discard promotion, stream directly to caller
+T7      Commit promotion                                  [Phase 3]
 T8      generation → 6
-T9                                Acquire write lease
-T10                               Check: gen 5 != 6
-T11                               Discard promotion
 ```
 
-**Result**: Only one promotion succeeds.
+**Result**: Only one promotion succeeds; competing promotions fail fast without blocking on a write lease.
 
 ### Scenario 4: Cache Writer Setup Failure
 
@@ -209,7 +210,7 @@ The following test scenarios verify promotion semantics:
 
 1. **Concurrent Get and Delete**: Verify that Delete prevents promotion.
 2. **Concurrent Promotions**: Verify that only one promotion succeeds.
-3. **Stale Promotion**: Verify that stale entries can be promoted and later refreshed.
+3. **Stale Lower-Tier Hits**: Verify that stale lower-tier hits are served directly without read-time promotion, schedule a background refresh, and only promote the fallback copy to tier 0 if the origin returns `ErrNotModified`.
 4. **Generation Mismatch**: Verify that mismatched generations cause promotion failure.
 5. **Cache Writer Setup Failure**: Verify that writer acquisition failure falls
    back to the source body, while streaming write failure is reported.

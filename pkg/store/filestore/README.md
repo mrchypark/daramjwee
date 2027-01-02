@@ -60,7 +60,7 @@ sievePolicy := policy.NewSieve()
 자세한 사용 예제는 `examples/filestore_policy/` 디렉토리를 참조하세요:
 
 - `main.go`: 기본적인 policy 사용법
-- `policy_comparison.go`: 다양한 policy 비교
+- `demo/policy_comparison.go`: 다양한 policy 비교
 - `config.yaml`: 설정 예제
 
 ## Benchmarks
