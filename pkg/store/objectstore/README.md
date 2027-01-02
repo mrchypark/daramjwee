@@ -1,17 +1,36 @@
 # objectstore
 
-`objectstore` is a first-party `Store` for [`thanos-io/objstore`](https://github.com/thanos-io/objstore) providers such as S3, GCS, and Azure Blob Storage.
+`objectstore` is a first-party, zero-external-runtime-dependency `Store` engine for object storage backends.
 
-The bucket must support both `objstore.IfNotExists` and `objstore.IfMatch` uploads. `objectstore` rejects providers without these conditions because it cannot safely publish concurrent updates on them.
+Each cloud provider lives in its own independent Go submodule so your application only pulls the SDK it actually uses, with provider-native optimizations enabled out of the box:
 
-Upgrades to the conditional-publication format are stop-the-world: stop every older writer for a prefix before starting the new version, and do not downgrade a data directory after the new version opens it. For overlapping rollout, use a fresh `WithPrefix(...)`; older binaries use unconditional entry writes and cannot safely share a prefix with this protocol.
+| Submodule | SDK | Key Optimizations |
+|---|---|---|
+| `pkg/store/objectstore/s3` | AWS SDK for Go v2 (S3 / MinIO / R2) | Native `If-None-Match`/`If-Match` CAS, single-shot `PutObject` w/ `Content-Length` vs parallel pooled multipart (`manager.Uploader`), hardware CRC32C checksums, native `DeleteObjects` (1,000 keys/req), tuned HTTP/2 transport (`DisableCompression: true`) |
+| `pkg/store/objectstore/gcs` | `cloud.google.com/go/storage` | Native `DoesNotExist`/`GenerationMatch` CAS, `ChunkSize=0` single-shot uploads (saves 1 RTT) vs resumable chunked uploads, gRPC DirectPath option (`UseGRPC: true`), hardware CRC32C, `ReadCompressed(true)`, `ProjectionNoACL` listing, parallel HTTP/2 `DeleteBatch` |
+| `pkg/store/objectstore/azure` | `azblob` | Native ETag `ModifiedAccessConditions` CAS, single-shot `Upload`/`UploadBuffer` vs parallel `UploadStream`, `ListBlobsFlat` (`MaxResults: 5000`), tuned HTTP/2 transport, parallel `DeleteBatch` |
+| `pkg/store/objectstore/oss` | Alibaba Cloud OSS SDK v2 | Native `x-oss-forbid-overwrite`/`If-Match` CAS, single-shot `PutObject` w/ `Content-Length` vs parallel `oss.Uploader`, native `DeleteMultipleObjects` (1,000 keys/req), CRC64-ECMA, tuned HTTP/2 transport |
+| `pkg/store/objectstore/provider` | Unified factory (build-tag gated) | Compile only selected drivers via `-tags=objectstore_s3`, `objectstore_gcs`, `objectstore_azure`, `objectstore_oss`, or `objectstore_all` (`mem` always included) |
+
+Any custom `objectstore.Backend` must support both `WithIfNotExists()` and `WithIfMatch(...)` conditional uploads so `objectstore` can safely publish concurrent updates.
+
+> **Breaking Change (`v0.20.0`):** `objectstore.New` now accepts `objectstore.Backend` instead of `thanos-io/objstore.Bucket`, removing `thanos-io/objstore` from the core module. Use a native provider submodule (`s3`, `gcs`, `azure`, `oss`), `objectstore/provider`, or `objectstore.NewMemBackend()` for tests.
 
 > **Breaking Change (`v0.18.0`):** Shard routing (`segments/<shard>/...`, `checkpoints/<shard>/latest.json`) switched from `zeebo/xxh3` to Go standard library `crypto/sha256` (`sum[0]`). Existing remote prefixes and local `dataDir` workspaces written by `v0.17.x` or earlier are **not backward-compatible**. When upgrading to `v0.18.0`, use a fresh `WithPrefix(...)` (or clear the existing prefix and local `dataDir`).
 
 It fits into the same ordered-tier API as the other backends:
 
 ```go
-tier0, err := filestore.New("/var/lib/daramjwee/tier0", log.With(logger, "tier", "0"))
+backend, err := s3.New(ctx, s3.Config{
+    Bucket: "my-cache-bucket",
+    Region: "ap-northeast-2",
+})
+if err != nil {
+    return err
+}
+defer backend.Close()
+
+tier0, err := filestore.New("/var/lib/daramjwee/tier0", logger.With("tier", "0"))
 if err != nil {
     return err
 }
@@ -21,8 +40,8 @@ cache, err := daramjwee.New(
     daramjwee.WithTiers(
         tier0,
         objectstore.New(
-            bucket,
-            log.With(logger, "tier", "1"),
+            backend,
+            logger.With("tier", "1"),
             objectstore.WithDir("/var/lib/daramjwee/objectstore"),
             objectstore.WithPrefix("prod/api-cache"),
             objectstore.WithPackThreshold(1<<20),

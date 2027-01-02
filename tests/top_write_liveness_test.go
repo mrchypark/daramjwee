@@ -12,7 +12,6 @@ import (
 	"log/slog"
 
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
@@ -286,7 +285,7 @@ func topWriteLivenessStores(t *testing.T) []topWriteLivenessStore {
 
 	objectDir := objectStoreTempDir(t)
 	objectStore := objectstore.New(
-		objstore.NewInMemBucket(),
+		objectstore.NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(objectDir),
 	)
@@ -303,7 +302,7 @@ func contextAwareTopWriteLivenessStores(t *testing.T) []topWriteLivenessStore {
 
 	objectDir := objectStoreTempDir(t)
 	objectStore := objectstore.New(
-		objstore.NewInMemBucket(),
+		objectstore.NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(objectDir),
 	)

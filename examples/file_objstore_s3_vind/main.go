@@ -9,12 +9,11 @@ import (
 	"os"
 	"time"
 
-	kitlog "github.com/go-kit/log"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
-	"github.com/thanos-io/objstore/providers/s3"
 
 	"github.com/mrchypark/daramjwee/examples/internal/objectstoredemo"
+	"github.com/mrchypark/daramjwee/pkg/store/objectstore/s3"
 )
 
 type exampleConfig struct {
@@ -40,9 +39,7 @@ func main() {
 		fatal(logger, "prepare RustFS bucket", err)
 	}
 
-	bucket, err := s3.NewBucket(kitlog.NewNopLogger(), buildBucketConfig(cfg), "daramjwee", func(rt http.RoundTripper) http.RoundTripper {
-		return &loggingRoundTripper{next: rt}
-	})
+	bucket, err := s3.New(ctx, buildBucketConfig(cfg))
 	if err != nil {
 		fatal(logger, "create S3 objectstore bucket", err)
 	}
@@ -72,15 +69,19 @@ func loadExampleConfig(getenv func(string) string) (exampleConfig, error) {
 	return cfg, nil
 }
 
-func buildBucketConfig(cfg exampleConfig) []byte {
-	return []byte(fmt.Sprintf(
-		"bucket: %s\nendpoint: %s\nregion: %s\naccess_key: %s\nsecret_key: %s\ninsecure: true\nbucket_lookup_type: path\nsend_content_md5: false\n",
-		cfg.bucket,
-		cfg.endpoint,
-		cfg.region,
-		cfg.accessKey,
-		cfg.secretKey,
-	))
+func buildBucketConfig(cfg exampleConfig) s3.Config {
+	endpoint := cfg.endpoint
+	if endpoint != "" && endpoint[:4] != "http" {
+		endpoint = "http://" + endpoint
+	}
+	return s3.Config{
+		Bucket:       cfg.bucket,
+		Endpoint:     endpoint,
+		Region:       cfg.region,
+		AccessKey:    cfg.accessKey,
+		SecretKey:    cfg.secretKey,
+		UsePathStyle: true,
+	}
 }
 
 func ensureBucketReady(ctx context.Context, cfg exampleConfig) error {

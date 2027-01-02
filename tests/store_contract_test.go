@@ -9,7 +9,6 @@ import (
 	"log/slog"
 
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
@@ -36,7 +35,7 @@ func storeFactories() []storeFactory {
 			return store
 		}},
 		{name: "objectstore", new: func(t *testing.T) daramjwee.Store {
-			store := objectstore.New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
+			store := objectstore.New(objectstore.NewMemBackend(), slog.New(slog.DiscardHandler), objectstore.WithDir(t.TempDir()))
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			return store
 		}},

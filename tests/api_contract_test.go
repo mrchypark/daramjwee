@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/objectstore"
@@ -89,7 +88,7 @@ func TestCache_ObjectStoreTierZeroPublishesOnClose(t *testing.T) {
 	})
 
 	store := objectstore.New(
-		objstore.NewInMemBucket(),
+		objectstore.NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(dataDir),
 	)
@@ -129,7 +128,7 @@ func TestCache_ObjectStoreTierZeroSinkIgnoresOpTimeoutAfterBeginSetReturns(t *te
 	})
 
 	store := objectstore.New(
-		objstore.NewInMemBucket(),
+		objectstore.NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(dataDir),
 	)

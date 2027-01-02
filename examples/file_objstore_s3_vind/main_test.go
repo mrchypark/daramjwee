@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -34,17 +33,17 @@ func TestBuildBucketConfig(t *testing.T) {
 		secretKey: "secret-a",
 	}
 
-	conf := string(buildBucketConfig(cfg))
-	for _, want := range []string{
-		"bucket: bucket-a",
-		"endpoint: 127.0.0.1:9999",
-		"access_key: key-a",
-		"secret_key: secret-a",
-		"bucket_lookup_type: path",
-		"insecure: true",
-	} {
-		if !strings.Contains(conf, want) {
-			t.Fatalf("expected config to contain %q, got %q", want, conf)
-		}
+	conf := buildBucketConfig(cfg)
+	if conf.Bucket != "bucket-a" {
+		t.Fatalf("expected bucket-a, got %q", conf.Bucket)
+	}
+	if conf.Endpoint != "http://127.0.0.1:9999" {
+		t.Fatalf("expected http://127.0.0.1:9999, got %q", conf.Endpoint)
+	}
+	if conf.AccessKey != "key-a" || conf.SecretKey != "secret-a" {
+		t.Fatalf("unexpected credentials: %q / %q", conf.AccessKey, conf.SecretKey)
+	}
+	if !conf.UsePathStyle {
+		t.Fatalf("expected UsePathStyle to be enabled")
 	}
 }

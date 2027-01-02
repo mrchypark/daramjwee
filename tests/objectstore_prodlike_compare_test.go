@@ -18,12 +18,10 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
-	kitlog "github.com/go-kit/log"
-	"github.com/thanos-io/objstore"
-	azureprovider "github.com/thanos-io/objstore/providers/azure"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/objectstore"
+	azurebackend "github.com/mrchypark/daramjwee/pkg/store/objectstore/azure"
 	"github.com/mrchypark/daramjwee/pkg/store/storetest"
 )
 
@@ -199,21 +197,20 @@ func newAzuriteRecordingBucket(t *testing.T) *recordingBucket {
 		connString = defaultAzuriteConnectionString()
 	}
 
-	conf := azureprovider.Config{
-		StorageAccountName:      "devstoreaccount1",
-		StorageConnectionString: connString,
-		StorageCreateContainer:  true,
-		ContainerName:           fmt.Sprintf("prodlike-%d", time.Now().UnixNano()),
-	}
-
-	bucket, err := azureprovider.NewBucketWithConfig(kitlog.NewNopLogger(), conf, "daramjwee", wrapAzuriteTransport)
+	containerName := fmt.Sprintf("prodlike-%d", time.Now().UnixNano())
+	backend, err := azurebackend.New(context.Background(), azurebackend.Config{
+		Container:        containerName,
+		ConnectionString: connString,
+		CreateContainer:  true,
+		HTTPClient:       &http.Client{Transport: wrapAzuriteTransport(http.DefaultTransport)},
+	})
 	if err != nil {
-		t.Fatalf("failed to create azurite bucket: %v", err)
+		t.Fatalf("failed to create azurite backend: %v", err)
 	}
 	return &recordingBucket{
-		Bucket:           bucket,
+		Backend:          backend,
 		connectionString: connString,
-		containerName:    conf.ContainerName,
+		containerName:    containerName,
 	}
 }
 
@@ -238,7 +235,7 @@ func defaultAzuriteConnectionString() string {
 }
 
 type recordingBucket struct {
-	objstore.Bucket
+	objectstore.Backend
 
 	mu               sync.Mutex
 	stats            providerStats
@@ -248,18 +245,18 @@ type recordingBucket struct {
 	containerName    string
 }
 
-func (b *recordingBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *recordingBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objectstore.UploadOption) error {
 	b.mu.Lock()
 	b.stats.UploadCalls++
 	b.mu.Unlock()
 
-	return b.Bucket.Upload(ctx, name, &countingReader{Reader: r, onRead: func(n int) {
+	return b.Backend.Upload(ctx, name, &countingReader{Reader: r, onRead: func(n int) {
 		b.bytesSent.Add(int64(n))
 	}}, opts...)
 }
 
 func (b *recordingBucket) Get(ctx context.Context, name string) (io.ReadCloser, error) {
-	reader, err := b.Bucket.Get(ctx, name)
+	reader, err := b.Backend.Get(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +269,7 @@ func (b *recordingBucket) Get(ctx context.Context, name string) (io.ReadCloser, 
 }
 
 func (b *recordingBucket) GetRange(ctx context.Context, name string, off, length int64) (io.ReadCloser, error) {
-	reader, err := b.Bucket.GetRange(ctx, name, off, length)
+	reader, err := b.Backend.GetRange(ctx, name, off, length)
 	if err != nil {
 		return nil, err
 	}
@@ -284,32 +281,25 @@ func (b *recordingBucket) GetRange(ctx context.Context, name string, off, length
 	return &countingReadCloser{ReadCloser: reader, parent: b}, nil
 }
 
-func (b *recordingBucket) Iter(ctx context.Context, dir string, f func(name string) error, options ...objstore.IterOption) error {
+func (b *recordingBucket) Iter(ctx context.Context, dir string, f func(name string) error) error {
 	b.mu.Lock()
 	b.stats.IterCalls++
 	b.mu.Unlock()
-	return b.Bucket.Iter(ctx, dir, f, options...)
+	return b.Backend.Iter(ctx, dir, f)
 }
 
-func (b *recordingBucket) Exists(ctx context.Context, name string) (bool, error) {
-	b.mu.Lock()
-	b.stats.ExistsCalls++
-	b.mu.Unlock()
-	return b.Bucket.Exists(ctx, name)
-}
-
-func (b *recordingBucket) Attributes(ctx context.Context, name string) (objstore.ObjectAttributes, error) {
+func (b *recordingBucket) Attributes(ctx context.Context, name string) (objectstore.ObjectAttrs, error) {
 	b.mu.Lock()
 	b.stats.AttrCalls++
 	b.mu.Unlock()
-	return b.Bucket.Attributes(ctx, name)
+	return b.Backend.Attributes(ctx, name)
 }
 
 func (b *recordingBucket) Delete(ctx context.Context, name string) error {
 	b.mu.Lock()
 	b.stats.DeleteCalls++
 	b.mu.Unlock()
-	return b.Bucket.Delete(ctx, name)
+	return b.Backend.Delete(ctx, name)
 }
 
 func (b *recordingBucket) snapshot() providerStats {

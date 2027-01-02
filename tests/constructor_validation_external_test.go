@@ -13,8 +13,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/thanos-io/objstore"
-
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
 	"github.com/mrchypark/daramjwee/pkg/store/objectstore"
@@ -47,7 +45,7 @@ func TestNew_RejectsObjectstoreTierWithInitializationFailure(t *testing.T) {
 	require.NoError(t, file.Close())
 
 	tier := objectstore.New(
-		objstore.NewInMemBucket(),
+		objectstore.NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		objectstore.WithDir(file.Name()),
 	)

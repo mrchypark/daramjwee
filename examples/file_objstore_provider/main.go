@@ -3,22 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"log/slog"
-
-	kitlog "github.com/go-kit/log"
-	"github.com/thanos-io/objstore/providers/gcs"
-
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
 	"github.com/mrchypark/daramjwee/pkg/store/objectstore"
+	"github.com/mrchypark/daramjwee/pkg/store/objectstore/gcs"
 )
 
 // SimpleFetcher is a basic implementation of daramjwee.Fetcher.
@@ -44,21 +41,23 @@ func main() {
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	conf, err := os.ReadFile("config.yaml")
+	confBytes, err := os.ReadFile("config.json")
 	if err != nil {
-		logger.Error("FATAL: failed to read config.yaml. Please create it based on the README.md", "err", err)
+		logger.Error("FATAL: failed to read config.json. Please create it based on the README.md", "err", err)
+		os.Exit(1)
+	}
+	var gcsCfg gcs.Config
+	if err := json.Unmarshal(confBytes, &gcsCfg); err != nil {
+		logger.Error("FATAL: failed to parse config.json", "err", err)
 		os.Exit(1)
 	}
 
-	gcsClient, err := gcs.NewBucket(ctx, kitlog.NewNopLogger(), conf, "daramjwee", func(transport http.RoundTripper) http.RoundTripper {
-		return &loggingRoundTripper{
-			next: transport,
-		}
-	})
+	gcsClient, err := gcs.New(ctx, gcsCfg)
 	if err != nil {
 		logger.Error("FATAL: failed to create GCS client", "err", err)
 		os.Exit(1)
 	}
+	defer gcsClient.Close()
 	tier1DataDir, err := os.MkdirTemp("", "daramjwee-objectstore-*")
 	if err != nil {
 		logger.Error("FATAL: failed to create temp dir for tier 1 objectstore workspace", "err", err)
@@ -185,29 +184,4 @@ func getAndCompare(ctx context.Context, logger *slog.Logger, cache daramjwee.Cac
 		os.Exit(1)
 	}
 	logger.Info("SUCCESS: Got correct data for key", "key", key, "data", string(readData))
-}
-
-// loggingRoundTripper is a custom http.RoundTripper that logs request details
-// and their duration, useful for debugging and monitoring network calls.
-type loggingRoundTripper struct {
-	next http.RoundTripper
-}
-
-// RoundTrip executes a single HTTP transaction, logging its start, end, and duration.
-func (l *loggingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-
-	logger.Info("[GCS REQUEST START]", "method", req.Method, "url", req.URL.Host+req.URL.Path)
-	start := time.Now()
-
-	resp, err := l.next.RoundTrip(req)
-
-	duration := time.Since(start)
-	if err != nil {
-		logger.Error("[GCS REQUEST FAILED]", "err", err, "duration", duration)
-	} else {
-		logger.Info("[GCS REQUEST COMPLETE]", "status", resp.Status, "duration", duration)
-	}
-
-	return resp, err
 }

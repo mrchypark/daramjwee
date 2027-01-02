@@ -4,21 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
-	"reflect"
 	"time"
-	"unsafe"
-
-	"log/slog"
 
 	"cloud.google.com/go/storage"
-	kitlog "github.com/go-kit/log"
-	"github.com/thanos-io/objstore/providers/gcs"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 
 	"github.com/mrchypark/daramjwee/examples/internal/objectstoredemo"
+	"github.com/mrchypark/daramjwee/pkg/store/objectstore/gcs"
 )
 
 type exampleConfig struct {
@@ -48,9 +44,7 @@ func main() {
 	if err != nil {
 		fatal(logger, "build GCS objectstore config", err)
 	}
-	bucket, err := gcs.NewBucketWithConfig(ctx, kitlog.NewNopLogger(), bucketCfg, "daramjwee", func(rt http.RoundTripper) http.RoundTripper {
-		return &loggingRoundTripper{next: rt}
-	})
+	bucket, err := gcs.New(ctx, bucketCfg)
 	if err != nil {
 		fatal(logger, "create GCS objectstore bucket", err)
 	}
@@ -79,16 +73,11 @@ func loadExampleConfig(getenv func(string) string) (exampleConfig, error) {
 }
 
 func buildBucketConfig(cfg exampleConfig) (gcs.Config, error) {
-	conf := gcs.Config{
-		Bucket:  cfg.bucket,
-		UseGRPC: false,
-	}
-	// The Thanos GCS provider keeps emulator anonymous mode behind a private field.
-	// This example opts into that mode explicitly so fake-gcs-server can run without ADC.
-	if err := setPrivateBool(&conf, "noAuth", true); err != nil {
-		return gcs.Config{}, err
-	}
-	return conf, nil
+	return gcs.Config{
+		Bucket:                cfg.bucket,
+		UseGRPC:               false,
+		WithoutAuthentication: true,
+	}, nil
 }
 
 func ensureBucketReady(ctx context.Context, cfg exampleConfig) error {
@@ -154,18 +143,6 @@ func restoreEnv(key string, value string, hadValue bool) {
 		return
 	}
 	_ = os.Unsetenv(key)
-}
-
-func setPrivateBool(target interface{}, fieldName string, value bool) error {
-	field := reflect.ValueOf(target).Elem().FieldByName(fieldName)
-	if !field.IsValid() {
-		return fmt.Errorf("field %q not found on %T", fieldName, target)
-	}
-	if field.Kind() != reflect.Bool {
-		return fmt.Errorf("field %q on %T is %s, want bool", fieldName, target, field.Kind())
-	}
-	reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().SetBool(value)
-	return nil
 }
 
 func getenvDefault(getenv func(string) string, key string, fallback string) string {

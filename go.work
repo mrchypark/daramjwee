@@ -4,5 +4,10 @@ use (
 	.
 	./examples
 	./pkg/store/objectstore
+	./pkg/store/objectstore/azure
+	./pkg/store/objectstore/gcs
+	./pkg/store/objectstore/oss
+	./pkg/store/objectstore/provider
+	./pkg/store/objectstore/s3
 	./tests
 )

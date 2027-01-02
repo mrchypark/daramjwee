@@ -13,7 +13,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
@@ -21,7 +20,7 @@ import (
 )
 
 type failingRemoteEntryGetBucket struct {
-	objstore.Bucket
+	objectstorepkg.Backend
 	fail atomic.Bool
 }
 
@@ -29,7 +28,7 @@ func (b *failingRemoteEntryGetBucket) Get(ctx context.Context, name string) (io.
 	if b.fail.Load() && strings.Contains(name, "entries/") {
 		return nil, errors.New("remote entry unavailable")
 	}
-	return b.Bucket.Get(ctx, name)
+	return b.Backend.Get(ctx, name)
 }
 
 type countingReadStore struct {
@@ -76,7 +75,7 @@ func TestCache_LowerTierHitSynchronouslyFillsTopAndAsyncBackfillsIntermediate(t 
 
 func TestCache_MissingOwnedObjectstoreBodyStopsStaleLowerTier(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := objectstorepkg.NewMemBackend()
 	seed := objectstorepkg.New(bucket, slog.New(slog.DiscardHandler), objectstorepkg.WithDir(t.TempDir()), objectstorepkg.WithPackThreshold(1))
 	writer, err := seed.BeginSet(ctx, "owned-body", &daramjwee.Metadata{CacheTag: "v2", CachedAt: time.Now()})
 	require.NoError(t, err)
@@ -89,7 +88,7 @@ func TestCache_MissingOwnedObjectstoreBodyStopsStaleLowerTier(t *testing.T) {
 	require.NoError(t, bucket.Iter(ctx, "blobs/", func(name string) error {
 		blobs = append(blobs, name)
 		return nil
-	}, objstore.WithRecursiveIter()))
+	}))
 	require.Len(t, blobs, 1)
 	require.NoError(t, bucket.Delete(ctx, blobs[0]))
 
@@ -106,7 +105,7 @@ func TestCache_MissingOwnedObjectstoreBodyStopsStaleLowerTier(t *testing.T) {
 
 func TestCache_LocalRemoteOwnershipStopsStaleLowerTierOnPointerFailure(t *testing.T) {
 	ctx := context.Background()
-	bucket := &failingRemoteEntryGetBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &failingRemoteEntryGetBucket{Backend: objectstorepkg.NewMemBackend()}
 	dataDir := t.TempDir()
 	top := objectstorepkg.New(bucket, slog.New(slog.DiscardHandler), objectstorepkg.WithDir(dataDir), objectstorepkg.WithPackThreshold(1))
 	writer, err := top.BeginSet(ctx, "owned-pointer", &daramjwee.Metadata{CacheTag: "v2", CachedAt: time.Now()})

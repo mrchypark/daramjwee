@@ -19,7 +19,6 @@ import (
 	"log/slog"
 
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
@@ -602,7 +601,7 @@ func TestE2E_FileObjectstoreChain(t *testing.T) {
 	o.set("remote", "remote-value", "remote-v1")
 
 	objDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := objectstore.NewMemBackend()
 	store := objectstore.New(
 		bucket,
 		slog.New(slog.DiscardHandler),

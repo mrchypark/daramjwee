@@ -14,8 +14,6 @@ import (
 
 	"log/slog"
 
-	objstore "github.com/thanos-io/objstore"
-
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/filestore"
 	remotestore "github.com/mrchypark/daramjwee/pkg/store/objectstore"
@@ -68,7 +66,7 @@ func (f simpleFetcher) Fetch(ctx context.Context, oldMetadata *daramjwee.Metadat
 
 // RunOrderedTierScenario runs the same ordered FileStore -> objectstore flow used
 // by the existing examples, but lets callers supply the backing object bucket.
-func RunOrderedTierScenario(ctx context.Context, logger *slog.Logger, bucket objstore.Bucket, prefix string, remoteLabel string) (ScenarioSummary, error) {
+func RunOrderedTierScenario(ctx context.Context, logger *slog.Logger, bucket remotestore.Backend, prefix string, remoteLabel string) (ScenarioSummary, error) {
 	summary := ScenarioSummary{
 		RemoteLabel: remoteLabel,
 		Prefix:      prefix,
@@ -211,7 +209,7 @@ func SanitizePrefix(name string) string {
 	return strings.ReplaceAll(name, " ", "-")
 }
 
-func observeState(ctx context.Context, bucket objstore.Bucket, prefix string, localDir string, minRemoteObjects int) (Observation, error) {
+func observeState(ctx context.Context, bucket remotestore.Backend, prefix string, localDir string, minRemoteObjects int) (Observation, error) {
 	remoteCount, err := waitForRemoteObjects(ctx, bucket, prefix, minRemoteObjects)
 	if err != nil {
 		return Observation{}, err
@@ -226,7 +224,7 @@ func observeState(ctx context.Context, bucket objstore.Bucket, prefix string, lo
 	}, nil
 }
 
-func waitForRemoteObjects(ctx context.Context, bucket objstore.Bucket, prefix string, minRemoteObjects int) (int, error) {
+func waitForRemoteObjects(ctx context.Context, bucket remotestore.Backend, prefix string, minRemoteObjects int) (int, error) {
 	observeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -251,12 +249,12 @@ func waitForRemoteObjects(ctx context.Context, bucket objstore.Bucket, prefix st
 	}
 }
 
-func countRemoteObjects(ctx context.Context, bucket objstore.Bucket, prefix string) (int, error) {
+func countRemoteObjects(ctx context.Context, bucket remotestore.Backend, prefix string) (int, error) {
 	count := 0
 	err := bucket.Iter(ctx, prefix, func(name string) error {
 		count++
 		return nil
-	}, objstore.WithRecursiveIter())
+	})
 	if err != nil {
 		return 0, err
 	}

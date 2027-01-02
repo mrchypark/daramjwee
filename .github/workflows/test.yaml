@@ -39,22 +39,35 @@ jobs:
 
     - name: Run golangci-lint on submodules
       run: |
-        for mod in pkg/store/objectstore tests; do
+        for mod in pkg/store/objectstore pkg/store/objectstore/s3 pkg/store/objectstore/gcs pkg/store/objectstore/azure pkg/store/objectstore/oss pkg/store/objectstore/provider tests; do
           echo "=== golangci-lint $mod ==="
           (cd "$mod" && golangci-lint run --config "$GITHUB_WORKSPACE/.golangci.yml")
         done
+        echo "=== golangci-lint pkg/store/objectstore/provider (objectstore_all) ==="
+        (cd pkg/store/objectstore/provider && golangci-lint run --config "$GITHUB_WORKSPACE/.golangci.yml" --build-tags=objectstore_all)
 
     - name: Run root standalone tests (GOWORK=off)
       run: GOWORK=off go test -race ./...
 
     - name: Run submodule tests with race detector
       run: |
-        for mod in pkg/store/objectstore tests examples; do
+        for mod in pkg/store/objectstore pkg/store/objectstore/s3 pkg/store/objectstore/gcs pkg/store/objectstore/azure pkg/store/objectstore/oss tests examples; do
           echo "=== go test -race $mod ==="
           (cd "$mod" && go test -race ./...)
         done
+        echo "=== go test -race pkg/store/objectstore/provider (build tags) ==="
+        (
+          cd pkg/store/objectstore/provider
+          go test -race ./...
+          for tag in objectstore_s3 objectstore_gcs objectstore_azure objectstore_oss objectstore_all; do
+            echo "--- -tags=$tag ---"
+            go test -race -tags="$tag" ./...
+          done
+        )
 
     - name: Verify Windows cross-compilation
       run: |
         GOOS=windows GOWORK=off go build ./...
-        (cd pkg/store/objectstore && GOOS=windows go build ./...)
+        for mod in pkg/store/objectstore pkg/store/objectstore/s3 pkg/store/objectstore/gcs pkg/store/objectstore/azure pkg/store/objectstore/oss; do
+          (cd "$mod" && GOOS=windows go build ./...)
+        done
