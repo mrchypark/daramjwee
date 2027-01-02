@@ -25,8 +25,15 @@ A pragmatic and lightweight hybrid caching middleware for Go.
 
       * **`FileStore`**: Guarantees atomic writes by default using a "write-to-temp-then-rename" pattern to prevent data corruption. It also offers a copy-based alternative (`WithCopyWrite`) for compatibility with network filesystems, though this option is **not atomic and may leave orphan files on failure**, and it is not supported as a top-tier (tier 0) store due to limitations with the stream-through publish contract.
       * **`MemStore`**: A thread-safe, high-throughput in-memory store with fully integrated capacity-based eviction logic. Its performance is optimized using `sync.Pool` to reduce memory allocations under high concurrency.
-      * **`objectstore`**: A first-party `Store` for `thanos-io/objstore` providers (S3, GCS, Azure Blob Storage). It is designed for cost-efficient durable caching, especially when object count and large-object read cost matter, while still fitting into the same ordered-tier cache model as the other backends. Its local `dataDir` is an ingest/catalog workspace, not a persistent local read-cache tier. If you want durable remote backing plus local file-cache hits, place `FileStore` ahead of `objectstore` in `WithTiers(...)`. In distributed deployments, concurrent writes to the same key are still last-writer-wins unless you coordinate writers externally. Stop all older writers before upgrading a shared prefix; use a fresh prefix for an overlapping rollout.
-        Local emulator demos for the objectstore path now live under [`examples/file_objstore_gcs_vind`](./examples/file_objstore_gcs_vind) and [`examples/file_objstore_s3_vind`](./examples/file_objstore_s3_vind), while the older GCS examples remain real-cloud configuration examples.
+      * **`objectstore`** ([`pkg/store/objectstore`](./pkg/store/objectstore/README.md)): A first-party, zero-external-runtime-dependency `Store` engine backed by independent native provider submodules:
+          * [`pkg/store/objectstore/s3`](./pkg/store/objectstore/s3) (AWS SDK v2 — S3, MinIO, Cloudflare R2)
+          * [`pkg/store/objectstore/gcs`](./pkg/store/objectstore/gcs) (`cloud.google.com/go/storage`, JSON & gRPC DirectPath)
+          * [`pkg/store/objectstore/azure`](./pkg/store/objectstore/azure) (`azblob`)
+          * [`pkg/store/objectstore/oss`](./pkg/store/objectstore/oss) (Alibaba Cloud OSS SDK v2)
+          * [`pkg/store/objectstore/provider`](./pkg/store/objectstore/provider) (build-tag-gated unified factory: `-tags=objectstore_s3`, `objectstore_gcs`, `objectstore_azure`, `objectstore_oss`, or `objectstore_all`)
+
+        It is designed for cost-efficient durable caching when object count and large-object read cost matter, while fitting into the same ordered-tier cache model as the other backends. Its local `dataDir` is an ingest/catalog workspace, not a persistent local read-cache tier. If you want durable remote backing plus local file-cache hits, place `FileStore` ahead of `objectstore` in `WithTiers(...)`. In distributed deployments, concurrent writes to the same key are still last-writer-wins unless you coordinate writers externally. Stop all older writers before upgrading a shared prefix; use a fresh prefix for an overlapping rollout.
+        Local emulator demos live under [`examples/file_objstore_gcs_vind`](./examples/file_objstore_gcs_vind) and [`examples/file_objstore_s3_vind`](./examples/file_objstore_s3_vind), and a Floci AWS S3 E2E test lives in [`tests/floci_s3_integration_test.go`](./tests/floci_s3_integration_test.go).
 
   * **Advanced Eviction Policies (`EvictionPolicy`):**
 
@@ -205,8 +212,8 @@ func main() {
 		io.Copy(w, resp)
 	})
 
-fmt.Println("Server is running on :8080")
-http.ListenAndServe(":8080", nil)
+	fmt.Println("Server is running on :8080")
+	http.ListenAndServe(":8080", nil)
 }
 ```
 
@@ -335,7 +342,7 @@ cache, err := daramjwee.New(
     daramjwee.WithTiers(
         tier0,
         objectstore.New(
-            bucket,
+            backend, // e.g., from s3.New(...), gcs.New(...), azure.New(...), oss.New(...), or provider.Open(...)
             logger.With("tier", "1"),
             objectstore.WithDir("/var/lib/daramjwee/objectstore"),
             objectstore.WithPrefix("prod/api-cache"),

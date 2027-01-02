@@ -1,7 +1,8 @@
-# Daramjwee Google Cloud Storage Objectstore Example
+# Daramjwee Google Cloud Storage Objectstore (Direct Submodule) Example
 
 This example demonstrates how to configure `daramjwee` with ordered tiers
-against a real Google Cloud Storage bucket:
+using the direct `pkg/store/objectstore/gcs` submodule (no build tags required;
+for the build-tag-gated unified factory, see [`examples/file_objstore`](../file_objstore)):
 
 - **Tier 0**: `fileStore`, using the local filesystem for fast access.
 - **Tier 1**: `objectstore`, using Google Cloud Storage as a larger backing tier.
@@ -19,7 +20,7 @@ use [`examples/file_objstore_gcs_vind`](../file_objstore_gcs_vind).
 
 ## Run
 
-Run the example from this directory:
+Create `config.json` in this directory first (see [GCS Configuration](#gcs-configuration-configjson) below), then run:
 
 ```bash
 go run .
@@ -31,33 +32,15 @@ The example logs three scenarios:
 2. second request hits tier 0
 3. tier 0 is deleted, then tier 1 serves the object and repopulates tier 0
 
-## GCS Configuration (`config.yaml`)
+## GCS Configuration (`config.json`)
 
-The example uses a `config.yaml` file to configure the connection to Google Cloud Storage, following the standard format used by [Thanos](https://thanos.io/tip/thanos/storage.md/#gcs-google-cloud-storage).
+Create a `config.json` file in this directory (none is checked in by default) to configure `pkg/store/objectstore/gcs.Config` (using Google Application Default Credentials, e.g. `GOOGLE_APPLICATION_CREDENTIALS` or `gcloud auth application-default login`).
 
-Run the example from this directory and replace the placeholder values with your own GCS bucket and service account JSON.
-
-Use real GCS credentials if you want to verify the lower-tier recovery path.
-Placeholder values are only documentation scaffolding. Depending on which
-fields are invalid, the example can fail immediately during GCS client
-construction or later when tier-1 access is attempted. They are not expected to
-exercise the full scenario successfully.
-
-```yaml
-bucket: "<YOUR_GCS_BUCKET>"
-service_account: |-
-  {
-    "type": "service_account",
-    "project_id": "<YOUR_GCP_PROJECT>",
-    "private_key_id": "<YOUR_PRIVATE_KEY_ID>",
-    "private_key": "-----BEGIN PRIVATE KEY-----\\n<YOUR_PRIVATE_KEY>\\n-----END PRIVATE KEY-----\\n",
-    "client_email": "<YOUR_SERVICE_ACCOUNT_EMAIL>",
-    "client_id": "<YOUR_CLIENT_ID>",
-    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-    "token_uri": "https://oauth2.googleapis.com/token",
-    "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
-    "client_x509_cert_url": "<YOUR_CLIENT_CERT_URL>"
-  }
+```json
+{
+  "Bucket": "<YOUR_GCS_BUCKET>",
+  "UseGRPC": false
+}
 ```
 
 ## objectstore tuning used in the example
@@ -66,7 +49,7 @@ The example configures `objectstore` like this:
 
 ```go
 objectstore.New(
-    bucket,
+    backend,
     logger,
     objectstore.WithDir("/tmp/.../workspace"),
     objectstore.WithPrefix("examples/file-objstore-provider"),

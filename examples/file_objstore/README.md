@@ -1,10 +1,10 @@
-# Ordered `FileStore -> objectstore` Example
+# Ordered `FileStore -> objectstore` (Build-Tag Provider Factory) Example
 
-This example shows a practical ordered-tier deployment against a real Google
-Cloud Storage bucket:
+This example shows a practical ordered-tier deployment using the build-tag-gated
+`pkg/store/objectstore/provider` factory:
 
 - **tier 0**: `FileStore`
-- **tier 1**: `objectstore` backed by Google Cloud Storage
+- **tier 1**: `objectstore` backed by any driver enabled at build time (`gcs`, `s3`, `azure`, `oss`, or the always-available `mem` driver)
 
 It demonstrates the main intended split of responsibilities:
 
@@ -33,41 +33,40 @@ In this example:
 
 ## Run
 
-Run from this directory:
+Create a `config.json` in this directory (none is checked in by default), then run with the matching `-tags` flag for your chosen driver:
 
 ```bash
-go run .
+go run -tags=objectstore_gcs .
+# or: go run -tags=objectstore_s3 .
+# or: go run -tags=objectstore_all .
+# or for an in-memory smoke run (no build tag needed): go run .
 ```
 
-The example expects a `config.yaml` in this directory.
-
-Use real GCS credentials if you want to verify lower-tier recovery in step 5.
-Placeholder values are only documentation scaffolding. Depending on which
-fields are invalid, the example can fail immediately during GCS client
-construction or later when tier-1 access is attempted. They are not expected to
-exercise the full scenario successfully.
+If you omit the required `-tags` flag for a cloud driver, the binary still compiles and `provider.Open(...)` exits with an explicit error telling you which `-tags=objectstore_<driver>` flag to pass. For `"driver": "gcs"`, authentication uses Google Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `gcloud auth application-default login`).
 
 ## Configuration
 
-This example uses the generic `thanos-io/objstore/client` format:
+This example uses `pkg/store/objectstore/provider.Config` in JSON format:
 
-```yaml
-type: GCS
-config:
-  bucket: "<YOUR_GCS_BUCKET>"
-  service_account: |-
-    {
-      "type": "service_account",
-      "project_id": "<YOUR_GCP_PROJECT>",
-      "private_key_id": "<YOUR_PRIVATE_KEY_ID>",
-      "private_key": "-----BEGIN PRIVATE KEY-----\\n<YOUR_PRIVATE_KEY>\\n-----END PRIVATE KEY-----\\n",
-      "client_email": "<YOUR_SERVICE_ACCOUNT_EMAIL>",
-      "client_id": "<YOUR_CLIENT_ID>",
-      "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-      "token_uri": "https://oauth2.googleapis.com/token",
-      "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
-      "client_x509_cert_url": "<YOUR_CLIENT_CERT_URL>"
-    }
+```json
+{
+  "driver": "gcs",
+  "bucket": "<YOUR_GCS_BUCKET>"
+}
+```
+
+Or for S3 / S3-compatible storage:
+
+```json
+{
+  "driver": "s3",
+  "bucket": "<YOUR_S3_BUCKET>",
+  "region": "us-east-1",
+  "endpoint": "http://127.0.0.1:4566",
+  "access_key": "test",
+  "secret_key": "test",
+  "use_path_style": true
+}
 ```
 
 Replace the placeholders before running.
@@ -78,7 +77,7 @@ The example uses these `objectstore` options:
 
 ```go
 objectstore.New(
-    bucket,
+    backend,
     logger,
     objectstore.WithDir("/tmp/.../workspace"),
     objectstore.WithPrefix("examples/file-objstore"),

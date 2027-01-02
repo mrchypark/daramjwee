@@ -54,6 +54,58 @@ cache, err := daramjwee.New(
 )
 ```
 
+## Choosing a Provider: Direct Submodule vs Build-Tag Factory
+
+### Option 1: Direct Provider Submodule (Recommended for Single-Cloud Apps)
+
+Install only the core engine and the single cloud provider you use. No other cloud SDK enters your `go.mod` or binary:
+
+```bash
+go get github.com/mrchypark/daramjwee/pkg/store/objectstore@v0.20.0
+go get github.com/mrchypark/daramjwee/pkg/store/objectstore/s3@v0.20.0
+# or .../gcs@v0.20.0, .../azure@v0.20.0, .../oss@v0.20.0
+```
+
+### Option 2: Unified Build-Tag Factory (`pkg/store/objectstore/provider`)
+
+When your application selects a storage driver at runtime from configuration (`"mem"`, `"s3"`, `"gcs"`, `"azure"`, `"oss"`) and you want to compile only the drivers your deployment needs into the final binary:
+
+> **Module graph note:** `pkg/store/objectstore/provider/go.mod` declares all four provider submodules so any build-tag combination resolves cleanly, while Go build tags control which cloud SDKs are actually compiled and linked into your binary. If you want unused cloud SDKs absent from `go.mod` as well, use Option 1 (direct provider submodule import).
+
+```bash
+go get github.com/mrchypark/daramjwee/pkg/store/objectstore/provider@v0.20.0
+```
+
+```go
+backend, err := provider.Open(ctx, provider.Config{
+    Driver: "s3",
+    Bucket: "my-cache-bucket",
+    Region: "ap-northeast-2",
+})
+if err != nil {
+    return err
+}
+defer backend.Close()
+```
+
+Enable drivers at build time with Go build tags (the default build without tags compiles only the zero-dependency `"mem"` driver). If you forget the required `-tags` flag for a cloud driver, the build still succeeds and `provider.Open(...)` returns an explicit runtime error naming the missing build tag (for example, `rebuild with -tags=objectstore_s3 or -tags=objectstore_all`) rather than silently falling back to `"mem"`:
+
+```bash
+go build -tags=objectstore_s3 ./...                      # S3 only
+go build -tags=objectstore_s3,objectstore_gcs ./...      # S3 + GCS
+go build -tags=objectstore_all ./...                     # S3 + GCS + Azure + Alibaba OSS
+```
+
+Available build tags: `objectstore_s3`, `objectstore_gcs`, `objectstore_azure`, `objectstore_oss`, and `objectstore_all`.
+
+### Local S3 Verification with Floci
+
+You can run the full `objectstore/s3` + tiered `FileStore -> objectstore` E2E test against [Floci](https://github.com/floci-io/floci) (start Floci first via `floci start` or `docker run --rm -p 4566:4566 floci/floci:latest`; the test creates a temporary bucket automatically using dummy credentials `"test"/"test"`):
+
+```bash
+(cd tests && DJ_FLOCI_ENDPOINT=http://127.0.0.1:4566 go test -v -race -count=1 -run TestFlociS3 .)
+```
+
 ## Mental Model
 
 `objectstore` is best thought of as a durable remote tier with a local write spool.
@@ -221,13 +273,13 @@ This is about remote object cleanup, not local spool size budgeting.
 
 ```go
 objectstore.New(
-    bucket,
+    backend,
     logger,
     objectstore.WithDir("/var/lib/daramjwee/objectstore"),
     objectstore.WithPrefix("prod/api-cache"),
     objectstore.WithPackThreshold(1<<20), // 1 MiB
-    objectstore.WithPageSize(256<<10),            // 256 KiB
-    objectstore.WithBlockCache(64<<20),     // 64 MiB
+    objectstore.WithPageSize(256<<10),    // 256 KiB
+    objectstore.WithBlockCache(64<<20),   // 64 MiB
     objectstore.WithCheckpointCache(16<<20), // 16 MiB
     objectstore.WithCheckpointTTL(2*time.Second),
 )
@@ -237,7 +289,7 @@ objectstore.New(
 
 ```go
 objectstore.New(
-    bucket,
+    backend,
     logger,
     objectstore.WithDir("/var/lib/daramjwee/objectstore"),
     objectstore.WithPrefix("prod/cache"),
@@ -253,7 +305,7 @@ objectstore.New(
 
 ```go
 objectstore.New(
-    bucket,
+    backend,
     logger,
     objectstore.WithDir("/var/lib/daramjwee/objectstore"),
     objectstore.WithPrefix("prod/media-cache"),
@@ -270,6 +322,8 @@ objectstore.New(
 - Concurrent same-key writes across multiple distributed writers are still last-writer-wins unless coordinated externally.
 - Remote GC is receipt-gated: an unreachable payload without a terminal GC receipt is preserved.
 - Supported writers never leave a GC receipt beside a live upload plan. Receipt/live-plan coexistence indicates corrupt or unsupported state; stop writers and repair the prefix before compacting it.
+- Losing the local `dataDir` does not lose already-flushed remote cache entries.
+- Losing the local `dataDir` does remove the local spool/catalog state, so the next requests may read from remote until higher tiers are rewarmed.
 
 ## Prod-like Compare Harness
 
@@ -278,9 +332,10 @@ objectstore.New(
 Run only the current `objectstore + Azurite` harness:
 
 ```bash
-DJ_RUN_PRODLIKE_COMPARE=1 \
-DJ_AZURITE_CONNECTION_STRING="DefaultEndpointsProtocol=https;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=https://127.0.0.1:10000/devstoreaccount1;" \
-(cd tests && go test . -run TestObjstoreProdLikeCompareHarness -count=1 -v)
+(cd tests && \
+  DJ_RUN_PRODLIKE_COMPARE=1 \
+  DJ_AZURITE_CONNECTION_STRING="DefaultEndpointsProtocol=https;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=https://127.0.0.1:10000/devstoreaccount1;" \
+  go test . -run TestObjstoreProdLikeCompareHarness -count=1 -v)
 ```
 
 This emits a single JSON line prefixed with `DJ_PRODLIKE_COMPARE=`.
@@ -302,5 +357,3 @@ To compare `current` against `v0.3.10` for both `filestore` and `objectstore + A
 ```bash
 scripts/run_prodlike_store_compare.sh
 ```
-- Losing the local `dataDir` does not lose already-flushed remote cache entries.
-- Losing the local `dataDir` does remove the local spool/catalog state, so the next requests may read from remote until higher tiers are rewarmed.
