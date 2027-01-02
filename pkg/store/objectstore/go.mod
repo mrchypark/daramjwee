@@ -3,7 +3,7 @@ module github.com/mrchypark/daramjwee/pkg/store/objectstore
 go 1.26.1
 
 require (
-	github.com/mrchypark/daramjwee v0.19.0
+	github.com/mrchypark/daramjwee v0.20.0
 	github.com/stretchr/testify v1.12.1
 )
 

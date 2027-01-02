@@ -3,11 +3,11 @@ module github.com/mrchypark/daramjwee/pkg/store/objectstore/provider
 go 1.26.1
 
 require (
-	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/azure v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/gcs v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/oss v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/s3 v0.19.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/azure v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/gcs v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/oss v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/s3 v0.20.0
 )
 
 require (
@@ -62,7 +62,7 @@ require (
 	github.com/googleapis/gax-go/v2 v2.27.1 // indirect
 	github.com/klauspost/compress v1.19.2 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.0 // indirect
-	github.com/mrchypark/daramjwee v0.19.0 // indirect
+	github.com/mrchypark/daramjwee v0.20.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.28 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.8.2 // indirect
@@ -91,12 +91,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/grpc v1.86.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-)
-
-replace (
-	github.com/mrchypark/daramjwee/pkg/store/objectstore => ..
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/azure => ../azure
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/gcs => ../gcs
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/oss => ../oss
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/s3 => ../s3
 )

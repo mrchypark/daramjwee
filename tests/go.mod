@@ -9,8 +9,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.29.12
 	github.com/aws/aws-sdk-go-v2/credentials v1.17.65
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.78.2
-	github.com/mrchypark/daramjwee v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.19.0
+	github.com/mrchypark/daramjwee v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.20.0
 	github.com/stretchr/testify v1.12.1
 )
 
@@ -43,8 +43,8 @@ require (
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.1 // indirect
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/azure v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/s3 v0.19.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/azure v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/s3 v0.20.0
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect

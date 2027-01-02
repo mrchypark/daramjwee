@@ -5,8 +5,8 @@ go 1.26.1
 require (
 	cloud.google.com/go/storage v1.72.0
 	github.com/minio/minio-go/v7 v7.4.1
-	github.com/mrchypark/daramjwee v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.19.0
+	github.com/mrchypark/daramjwee v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore v0.20.0
 	google.golang.org/api v0.319.0
 )
 
@@ -18,8 +18,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.7.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.18.15 // indirect
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.78.2 // indirect
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/azure v0.19.0 // indirect
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/oss v0.19.0 // indirect
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/azure v0.20.0 // indirect
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/oss v0.20.0 // indirect
 )
 
 require (
@@ -71,9 +71,9 @@ require (
 	github.com/klauspost/crc32 v1.3.0 // indirect
 	github.com/minio/crc64nvme v1.1.1 // indirect
 	github.com/minio/md5-simd v1.1.2 // indirect
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/gcs v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/provider v0.19.0
-	github.com/mrchypark/daramjwee/pkg/store/objectstore/s3 v0.19.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/gcs v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/provider v0.20.0
+	github.com/mrchypark/daramjwee/pkg/store/objectstore/s3 v0.20.0
 	github.com/philhofer/fwd v1.2.1 // indirect
 	github.com/pierrec/lz4/v4 v4.2.0 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
