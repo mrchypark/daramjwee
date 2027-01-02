@@ -14,7 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 	internalcatalog "github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/catalog"
@@ -24,7 +23,7 @@ func TestStore_BeginSetIsNotVisibleBeforeClose(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -54,7 +53,7 @@ func TestStore_StagedWriteCommitsOnlyOnCommit(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -83,7 +82,7 @@ func TestStore_StagedWriteCommitsOnlyOnCommit(t *testing.T) {
 func TestStore_BeginStagedSetAcceptsNilContext(t *testing.T) {
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -114,7 +113,7 @@ func TestStore_BeginStagedSetRejectsCanceledContext(t *testing.T) {
 	cancel()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -129,7 +128,7 @@ func TestStore_StagedAbortLeavesNoVisibleLocalEntry(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -149,7 +148,7 @@ func TestStore_CanceledStagedCommitLeavesNoVisibleLocalEntry(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -172,7 +171,7 @@ func TestStore_CanceledStagedCommitLeavesNoVisibleLocalEntry(t *testing.T) {
 
 func TestStore_CommitAfterAbortDoesNotReportSuccess(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
 	writer, err := store.BeginStagedSet(ctx, "aborted-writer", nil)
@@ -190,7 +189,7 @@ func TestStore_BeginSetDoesNotHoldKeyLockForWriterLifetime(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -233,7 +232,7 @@ func TestStore_LateCloseDoesNotOverwriteNewerVisibleValue(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -287,7 +286,7 @@ func TestStore_LateCloseDoesNotResurrectDeletedKey(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -309,7 +308,7 @@ func TestStore_BeginSetGenerationPrecedesDelayedSegmentOpen(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -363,7 +362,7 @@ func TestStore_AbortLeavesNoVisibleLocalEntry(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -382,7 +381,7 @@ func TestStore_AbortLeavesNoVisibleLocalEntry(t *testing.T) {
 func TestStore_ReopenRecoversPublishedLocalEntries(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 
 	store := New(
 		bucket,
@@ -418,7 +417,7 @@ func TestStore_MissingLocalSegmentDoesNotRemainVisible(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -445,7 +444,7 @@ func TestStore_MissingLocalSegmentDoesNotRemainVisible(t *testing.T) {
 func TestStore_MissingLocalSegmentDoesNotFallBackToOlderRemoteGeneration(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(
 		bucket,
 		slog.New(slog.DiscardHandler),
@@ -487,7 +486,7 @@ func TestStore_MissingLocalSegmentDoesNotFallBackToOlderRemoteGeneration(t *test
 func TestStore_MissingLocalSegmentFallsBackToCurrentRemoteGeneration(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(
 		bucket,
 		slog.New(slog.DiscardHandler),
@@ -552,7 +551,7 @@ func TestStore_OverwriteRemovesPreviousPublishedLocalSegment(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -579,7 +578,7 @@ func TestStore_FlushUpdateSkipsKeyWhenNewerLocalEntryWasPublished(t *testing.T) 
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -627,7 +626,7 @@ func TestStore_DeleteRemovesPublishedLocalSegment(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -650,7 +649,7 @@ func TestStore_OverwriteDefersPreviousSegmentRemovalUntilReaderCloses(t *testing
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -703,7 +702,7 @@ func TestStore_DeleteDefersSegmentRemovalUntilReaderCloses(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -741,7 +740,7 @@ func TestStore_DeleteDefersSegmentRemovalUntilReaderCloses(t *testing.T) {
 func TestStore_ReopenSweepsOrphanedLocalSegments(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(
 		bucket,
 		slog.New(slog.DiscardHandler),
@@ -782,7 +781,7 @@ func TestStore_ReopenSweepsOrphanedLocalSegments(t *testing.T) {
 
 func TestStore_ReopenCatalogSyncFailureDoesNotSweepSegments(t *testing.T) {
 	dataDir := t.TempDir()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(dataDir))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(dataDir))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(context.Background(), "preserved-key", nil)
@@ -799,7 +798,7 @@ func TestStore_ReopenCatalogSyncFailureDoesNotSweepSegments(t *testing.T) {
 	}
 	t.Cleanup(func() { openCatalog = open })
 
-	reopened := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(dataDir))
+	reopened := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(dataDir))
 	require.ErrorContains(t, reopened.ensureReady(), "sync dir failed")
 	require.FileExists(t, entry.SegmentPath)
 }
@@ -807,7 +806,7 @@ func TestStore_ReopenCatalogSyncFailureDoesNotSweepSegments(t *testing.T) {
 func TestStore_ReopenSweepsAbandonedActiveSegments(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(
 		bucket,
 		slog.New(slog.DiscardHandler),
@@ -854,7 +853,7 @@ func TestStore_ReopenSweepsAbandonedActiveSegments(t *testing.T) {
 func TestStore_ReopenFailsWhenRecoveryCannotPersistCatalogRepair(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(
 		bucket,
 		slog.New(slog.DiscardHandler),
@@ -894,7 +893,7 @@ func TestStore_CloseFailureDoesNotLeaveSealedSegmentVisible(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -925,7 +924,7 @@ func TestStore_CloseFailureDoesNotLeaveSealedSegmentVisible(t *testing.T) {
 func TestStore_ClosePostRenameFailurePoisonsStoreAndPreservesBothSegments(t *testing.T) {
 	ctx := context.Background()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 	)
@@ -970,7 +969,7 @@ func TestStore_ClosePostRenameFailurePoisonsStoreAndPreservesBothSegments(t *tes
 
 func TestStore_DeletePostRenameFailurePreservesPreviousSegment(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "postrename-delete", nil)
@@ -1004,7 +1003,7 @@ func TestStore_DeletePostRenameFailurePreservesPreviousSegment(t *testing.T) {
 
 func TestStore_FlushUpdatePostRenameFailurePreservesPreviousSegment(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "postrename-flush", nil)
@@ -1045,7 +1044,7 @@ func failCatalogAfterCommit(store *Store) {
 }
 
 func TestStore_FlushPendingChecksCatalogDurabilityWithoutPendingShards(t *testing.T) {
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 	failSync := true
 	store.syncCatalog = func() error {
@@ -1062,7 +1061,7 @@ func TestStore_FlushPendingChecksCatalogDurabilityWithoutPendingShards(t *testin
 }
 
 func TestStore_ClosePreservesPendingCatalogAmbiguity(t *testing.T) {
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.syncCatalog = func() error {
 		return errors.Join(ErrAmbiguousCommit, errors.New("sync dir failed"))
 	}
@@ -1073,7 +1072,7 @@ func TestStore_ClosePreservesPendingCatalogAmbiguity(t *testing.T) {
 
 func TestStore_CloseWaitsForActiveWriterAndFlushesIt(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -1107,7 +1106,7 @@ func TestStore_CommitSealFailureCleansStagingSegment(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)
@@ -1139,7 +1138,7 @@ func TestStore_CommitSealFailureReturnsCleanupError(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(dataDir),
 	)

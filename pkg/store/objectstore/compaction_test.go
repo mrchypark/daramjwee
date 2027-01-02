@@ -16,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 )
@@ -91,16 +90,16 @@ func TestStore_CompactWaitsForFlushCheckpointPublication(t *testing.T) {
 func TestStore_CompactProtectsAnotherInstanceUpload(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	base := objstore.NewInMemBucket()
+	base := NewMemBackend()
 	uploadBucket := &blockingPayloadUploadBucket{
-		Bucket:   base,
+		Backend:  base,
 		uploaded: make(chan struct{}),
 		release:  make(chan struct{}),
 	}
 	uploader := New(uploadBucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	uploader.autoFlush = false
 	compactBucket := &candidateScanGateBucket{
-		Bucket:  base,
+		Backend: base,
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
@@ -152,7 +151,7 @@ func TestStore_CompactProtectsAnotherInstanceUpload(t *testing.T) {
 
 func TestStore_CompactDropsStaleLocalRemotePath(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	storeA := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	storeB := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	storeA.autoFlush = false
@@ -189,8 +188,8 @@ func TestStore_CompactDropsStaleLocalRemotePath(t *testing.T) {
 
 func TestStore_RetryClearsCompletedIntentAfterDeleteFailure(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &failFirstIntentDeleteBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &failFirstIntentDeleteBucket{Backend: base}
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	store.autoFlush = false
 
@@ -208,7 +207,7 @@ func TestStore_RetryClearsCompletedIntentAfterDeleteFailure(t *testing.T) {
 
 func TestStore_CleanupCatalogFailureKeepsPlanForSameProcessRetry(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	store.autoFlush = false
 	writePendingObject(t, store, "cleanup-catalog-retry", "payload")
 
@@ -237,8 +236,8 @@ func TestStore_CleanupCatalogFailureKeepsPlanForSameProcessRetry(t *testing.T) {
 
 func TestStore_OutcomeUnknownKeepsActiveIntentAcrossCompaction(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &failFirstPayloadAfterUploadBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &failFirstPayloadAfterUploadBucket{Backend: base}
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	store.autoFlush = false
 	writer, err := store.BeginSet(ctx, "abandoned-intent", &daramjwee.Metadata{CacheTag: "v1"})
@@ -279,8 +278,8 @@ func TestStore_OutcomeUnknownKeepsActiveIntentAcrossCompaction(t *testing.T) {
 
 func TestStore_RetryReusesPayloadAfterCompletedIntentUploadFailure(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &failCompletedIntentUploadBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &failCompletedIntentUploadBucket{Backend: base}
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	store.autoFlush = false
 
@@ -297,8 +296,8 @@ func TestStore_RetryReusesPayloadAfterCompletedIntentUploadFailure(t *testing.T)
 }
 
 func TestStore_OutcomeUnknownUploadRespectsContext(t *testing.T) {
-	base := objstore.NewInMemBucket()
-	bucket := &blockingPayloadUntilContextBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &blockingPayloadUntilContextBucket{Backend: base}
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	store.autoFlush = false
 	writer, err := store.BeginSet(context.Background(), "bounded-abandon", &daramjwee.Metadata{})
@@ -325,22 +324,22 @@ func TestStore_OutcomeUnknownUploadRespectsContext(t *testing.T) {
 }
 
 type failFirstIntentDeleteBucket struct {
-	objstore.Bucket
+	Backend
 	once sync.Once
 }
 
 type failFirstPayloadAfterUploadBucket struct {
-	objstore.Bucket
+	Backend
 	once sync.Once
 }
 
 type failCompletedIntentUploadBucket struct {
-	objstore.Bucket
+	Backend
 	mu      sync.Mutex
 	uploads int
 }
 
-func (b *failCompletedIntentUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *failCompletedIntentUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	if strings.Contains(name, "/uploads/") || strings.HasPrefix(name, "uploads/") {
 		b.mu.Lock()
 		b.uploads++
@@ -350,23 +349,23 @@ func (b *failCompletedIntentUploadBucket) Upload(ctx context.Context, name strin
 			return errors.New("completed intent upload failed")
 		}
 	}
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }
 
 type blockingPayloadUntilContextBucket struct {
-	objstore.Bucket
+	Backend
 }
 
-func (b *blockingPayloadUntilContextBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *blockingPayloadUntilContextBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	if strings.Contains(name, "/blobs/") || strings.HasPrefix(name, "blobs/") {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }
 
-func (b *failFirstPayloadAfterUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
-	if err := b.Bucket.Upload(ctx, name, r, opts...); err != nil {
+func (b *failFirstPayloadAfterUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
+	if err := b.Backend.Upload(ctx, name, r, opts...); err != nil {
 		return err
 	}
 	failed := false
@@ -387,18 +386,18 @@ func (b *failFirstIntentDeleteBucket) Delete(ctx context.Context, name string) e
 	if failed {
 		return errors.New("intent delete failed")
 	}
-	return b.Bucket.Delete(ctx, name)
+	return b.Backend.Delete(ctx, name)
 }
 
 type candidateScanGateBucket struct {
-	objstore.Bucket
+	Backend
 	started     chan struct{}
 	release     chan struct{}
 	once        sync.Once
 	releaseOnce sync.Once
 }
 
-func (b *candidateScanGateBucket) Iter(ctx context.Context, dir string, f func(name string) error, opts ...objstore.IterOption) error {
+func (b *candidateScanGateBucket) Iter(ctx context.Context, dir string, f func(name string) error) error {
 	blocked := false
 	if strings.Contains(dir, "/segments/") || strings.HasPrefix(dir, "segments/") {
 		b.once.Do(func() {
@@ -413,7 +412,7 @@ func (b *candidateScanGateBucket) Iter(ctx context.Context, dir string, f func(n
 			return ctx.Err()
 		}
 	}
-	return b.Bucket.Iter(ctx, dir, f, opts...)
+	return b.Backend.Iter(ctx, dir, f)
 }
 
 func (b *candidateScanGateBucket) releaseScan() {
@@ -421,15 +420,15 @@ func (b *candidateScanGateBucket) releaseScan() {
 }
 
 type blockingPayloadUploadBucket struct {
-	objstore.Bucket
+	Backend
 	uploaded    chan struct{}
 	release     chan struct{}
 	once        sync.Once
 	releaseOnce sync.Once
 }
 
-func (b *blockingPayloadUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
-	if err := b.Bucket.Upload(ctx, name, r, opts...); err != nil {
+func (b *blockingPayloadUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
+	if err := b.Backend.Upload(ctx, name, r, opts...); err != nil {
 		return err
 	}
 	blocked := false
@@ -505,7 +504,7 @@ func TestStore_RemotePublicationWaitHonorsContext(t *testing.T) {
 
 func TestStore_CompactReclaimsSupersededRemoteObjects(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(32),
@@ -562,7 +561,7 @@ func TestStore_CompactReclaimsSupersededRemoteObjects(t *testing.T) {
 
 func TestStore_CompactPrunesStaleCheckpointObjects(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -588,7 +587,7 @@ func TestStore_CompactPrunesStaleCheckpointObjects(t *testing.T) {
 
 func TestStore_CompactKeepsLegacyManifestBackedBlobReachable(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 
 	blobPath := store.blobPath("legacy-compact", "legacy-v1")
@@ -624,7 +623,7 @@ func TestStore_CompactFailsClosedOnCorruptManifest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			bucket := objstore.NewInMemBucket()
+			bucket := NewMemBackend()
 			store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 
 			blobPath := store.blobPath("corrupt-manifest", store.nextVersion())
@@ -652,7 +651,7 @@ func TestStore_CompactFailsClosedOnCorruptCheckpoint(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			bucket := objstore.NewInMemBucket()
+			bucket := NewMemBackend()
 			store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 
 			segmentPath := joinPath(store.prefix, "segments", store.nextVersion()+".seg")
@@ -671,7 +670,7 @@ func TestStore_CompactFailsClosedOnCorruptCheckpoint(t *testing.T) {
 
 func TestStore_ReclaimAutomaticallySchedulesFlushForPublishedUnflushedLocalEntriesAfterReopen(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	dataDir := t.TempDir()
 
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
@@ -707,7 +706,7 @@ func TestStore_ReclaimAutomaticallySchedulesFlushForPublishedUnflushedLocalEntri
 }
 
 type blockingCheckpointUploadBucket struct {
-	objstore.Bucket
+	Backend
 	checkpointUploadStarted chan struct{}
 	checkpointUploadRelease chan struct{}
 	compactRemoteStarted    chan struct{}
@@ -718,7 +717,7 @@ type blockingCheckpointUploadBucket struct {
 	compactReleaseOnce      sync.Once
 }
 
-func (b *blockingCheckpointUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *blockingCheckpointUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	block := false
 	if strings.HasSuffix(name, "/latest.json") {
 		b.checkpointOnce.Do(func() {
@@ -733,10 +732,10 @@ func (b *blockingCheckpointUploadBucket) Upload(ctx context.Context, name string
 			return ctx.Err()
 		}
 	}
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }
 
-func (b *blockingCheckpointUploadBucket) Iter(ctx context.Context, dir string, f func(name string) error, opts ...objstore.IterOption) error {
+func (b *blockingCheckpointUploadBucket) Iter(ctx context.Context, dir string, f func(name string) error) error {
 	block := false
 	b.compactRemoteOnce.Do(func() {
 		block = true
@@ -749,7 +748,7 @@ func (b *blockingCheckpointUploadBucket) Iter(ctx context.Context, dir string, f
 			return ctx.Err()
 		}
 	}
-	return b.Bucket.Iter(ctx, dir, f, opts...)
+	return b.Backend.Iter(ctx, dir, f)
 }
 
 func (b *blockingCheckpointUploadBucket) releaseCheckpoint() {
@@ -760,12 +759,12 @@ func (b *blockingCheckpointUploadBucket) releaseCompactRemote() {
 	b.compactReleaseOnce.Do(func() { close(b.compactRemoteRelease) })
 }
 
-func startCheckpointBlockedFlush(t *testing.T, key string) (*Store, *blockingCheckpointUploadBucket, objstore.Bucket, <-chan error) {
+func startCheckpointBlockedFlush(t *testing.T, key string) (*Store, *blockingCheckpointUploadBucket, Backend, <-chan error) {
 	t.Helper()
 	ctx := context.Background()
-	baseBucket := objstore.NewInMemBucket()
+	baseBucket := NewMemBackend()
 	bucket := &blockingCheckpointUploadBucket{
-		Bucket:                  baseBucket,
+		Backend:                 baseBucket,
 		checkpointUploadStarted: make(chan struct{}),
 		checkpointUploadRelease: make(chan struct{}),
 		compactRemoteStarted:    make(chan struct{}),

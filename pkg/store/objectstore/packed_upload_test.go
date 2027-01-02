@@ -16,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 )
 
 func TestPackedRecordReaderStreamsExactSectionsOneFileAtATime(t *testing.T) {
@@ -112,11 +111,11 @@ func TestStoreUploadPackedBodyClosesReaderWhenUploadStopsEarly(t *testing.T) {
 	}, files.open)
 	require.NoError(t, err)
 	store := &Store{bucket: &earlyExitUploadBucket{
-		Bucket: objstore.NewInMemBucket(),
-		err:    uploadErr,
+		Backend: NewMemBackend(),
+		err:     uploadErr,
 	}}
 
-	err = store.uploadPackedBody(context.Background(), "segments/packed", reader)
+	err = store.uploadPackedBody(context.Background(), "segments/packed", reader, 7)
 	require.ErrorIs(t, err, uploadErr)
 	assert.Equal(t, 0, files.openCount())
 	assert.Equal(t, []string{"open:early.seg", "close:early.seg"}, files.eventsSnapshot())
@@ -156,7 +155,7 @@ func TestStorePackedFlushPinsSourcesUntilUploadReaderCloses(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			baseBucket := objstore.NewInMemBucket()
+			baseBucket := NewMemBackend()
 			bucket := newBlockingPackedUploadBucket(baseBucket)
 			t.Cleanup(bucket.releaseUpload)
 			store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
@@ -199,7 +198,7 @@ func TestStorePackedFlushPinsSourcesUntilUploadReaderCloses(t *testing.T) {
 }
 
 func TestStorePinPackedSegmentsReleasesEarlierPinsOnFailure(t *testing.T) {
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 	existingPath := filepath.Join(t.TempDir(), "existing.seg")
 	require.NoError(t, os.WriteFile(existingPath, []byte("body"), 0o600))
@@ -307,32 +306,32 @@ func (f *trackingPackedFile) Close() error {
 }
 
 type earlyExitUploadBucket struct {
-	objstore.Bucket
+	Backend
 	err error
 }
 
-func (b *earlyExitUploadBucket) Upload(_ context.Context, _ string, reader io.Reader, _ ...objstore.ObjectUploadOption) error {
+func (b *earlyExitUploadBucket) Upload(_ context.Context, _ string, reader io.Reader, _ ...UploadOption) error {
 	_, _ = reader.Read(make([]byte, 1))
 	return b.err
 }
 
 type blockingPackedUploadBucket struct {
-	objstore.Bucket
+	Backend
 	uploadStarted chan struct{}
 	uploadRelease chan struct{}
 	startOnce     sync.Once
 	releaseOnce   sync.Once
 }
 
-func newBlockingPackedUploadBucket(bucket objstore.Bucket) *blockingPackedUploadBucket {
+func newBlockingPackedUploadBucket(bucket Backend) *blockingPackedUploadBucket {
 	return &blockingPackedUploadBucket{
-		Bucket:        bucket,
+		Backend:       bucket,
 		uploadStarted: make(chan struct{}),
 		uploadRelease: make(chan struct{}),
 	}
 }
 
-func (b *blockingPackedUploadBucket) Upload(ctx context.Context, name string, reader io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *blockingPackedUploadBucket) Upload(ctx context.Context, name string, reader io.Reader, opts ...UploadOption) error {
 	blocked := false
 	if strings.Contains(name, "segments/") {
 		b.startOnce.Do(func() {
@@ -347,7 +346,7 @@ func (b *blockingPackedUploadBucket) Upload(ctx context.Context, name string, re
 			return ctx.Err()
 		}
 	}
-	return b.Bucket.Upload(ctx, name, reader, opts...)
+	return b.Backend.Upload(ctx, name, reader, opts...)
 }
 
 func (b *blockingPackedUploadBucket) releaseUpload() {

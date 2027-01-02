@@ -10,14 +10,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 )
 
 func TestStore_PackedObjectFlushUsesPackedSegmentPath(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(32))
 	store.autoFlush = false
 
@@ -42,7 +41,7 @@ func TestStore_PackedObjectFlushUsesPackedSegmentPath(t *testing.T) {
 
 func TestStore_LargeObjectFlushUsesDirectBlobPath(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(32))
 	store.autoFlush = false
 	body := strings.Repeat("x", 128)
@@ -78,7 +77,7 @@ func TestStore_LargeObjectFlushUsesDirectBlobPath(t *testing.T) {
 
 func TestStore_LargeObjectAbortLeavesNoVisibleEntry(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(32))
 	store.autoFlush = false
 

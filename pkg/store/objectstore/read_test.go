@@ -18,7 +18,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 )
@@ -85,7 +84,7 @@ func (r errReader) Read(_ []byte) (int, error) {
 
 func TestStore_GetStream_LocalPublishedHitReadsFromLocalSegment(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
 	writer, err := store.BeginSet(ctx, "local-read", &daramjwee.Metadata{CacheTag: "v1"})
@@ -106,7 +105,7 @@ func TestStore_GetStream_LocalPublishedHitReadsFromLocalSegment(t *testing.T) {
 
 func TestStore_GetStream_RemoteOnlyHitResolvesThroughShardCheckpoint(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	flushed := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	flushed.autoFlush = false
 
@@ -132,7 +131,7 @@ func TestStore_GetStream_RemoteOnlyHitResolvesThroughShardCheckpoint(t *testing.
 
 func TestStore_GetStream_RemoteEntryCacheAvoidsRepeatedFetch(t *testing.T) {
 	ctx := context.Background()
-	bucket := &countingCheckpointBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &countingCheckpointBucket{Backend: NewMemBackend()}
 	flushed := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1),
@@ -167,7 +166,7 @@ func TestStore_GetStream_RemoteEntryCacheAvoidsRepeatedFetch(t *testing.T) {
 
 func TestStore_GetStream_RemoteEntryCacheReloadsAfterTTL(t *testing.T) {
 	ctx := context.Background()
-	bucket := &countingCheckpointBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &countingCheckpointBucket{Backend: NewMemBackend()}
 	flushed := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1),
@@ -209,7 +208,7 @@ func TestStore_GetStream_RemoteEntryCacheReloadsAfterTTL(t *testing.T) {
 
 func TestStore_PublishCheckpointRefreshesCheckpointCache(t *testing.T) {
 	ctx := context.Background()
-	bucket := &countingCheckpointBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &countingCheckpointBucket{Backend: NewMemBackend()}
 	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithCheckpointCache(1<<20),
@@ -253,7 +252,7 @@ func TestStore_PublishCheckpointRefreshesCheckpointCache(t *testing.T) {
 
 func TestStore_GetStream_RemotePackedRecordReturnsExactLogicalObject(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	flushed := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	flushed.autoFlush = false
 	keyA, keyB := sameShardKeys("packed-read")
@@ -289,7 +288,7 @@ func TestStore_GetStream_RemotePackedRecordReturnsExactLogicalObject(t *testing.
 
 func TestStore_GetStream_FallsBackToRemoteWhenSelectedLocalSegmentDisappears(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -342,7 +341,7 @@ func uploadRemoteEntryForTest(t *testing.T, ctx context.Context, store *Store, k
 
 func TestStore_GetStream_DoesNotServeOlderRemoteGenerationWhenLatestLocalDisappears(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 
 	flushed := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	flushed.autoFlush = false
@@ -378,7 +377,7 @@ func TestStore_LocalPublishedGenerationRejectsStaleCachedRemoteEntry(t *testing.
 	ctx := context.Background()
 	for _, method := range []string{"get", "stat"} {
 		t.Run(method, func(t *testing.T) {
-			bucket := objstore.NewInMemBucket()
+			bucket := NewMemBackend()
 			store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithCheckpointCache(1<<20), WithCheckpointTTL(time.Hour))
 			store.autoFlush = false
 			key := "local-owner-stale-cache-" + method
@@ -412,8 +411,8 @@ func TestStore_LocalPublishedGenerationRejectsStaleCachedRemoteEntry(t *testing.
 
 func TestStore_InFlightOldEntryCannotOverwritePublishedTombstoneCache(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &staleEntryReadBucket{Bucket: base, started: make(chan struct{}), release: make(chan struct{})}
+	base := NewMemBackend()
+	bucket := &staleEntryReadBucket{Backend: base, started: make(chan struct{}), release: make(chan struct{})}
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithCheckpointCache(1<<20), WithCheckpointTTL(time.Hour))
 	store.autoFlush = false
 	key := "in-flight-entry-before-delete"
@@ -454,7 +453,7 @@ func TestStore_InFlightOldEntryCannotOverwritePublishedTombstoneCache(t *testing
 
 func TestStore_GetStream_RecheckUsesNewerLocalGenerationBeforeRemoteFallback(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 
 	flushed := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	flushed.autoFlush = false
@@ -510,7 +509,7 @@ func TestStore_GetStream_RecheckUsesNewerLocalGenerationBeforeRemoteFallback(t *
 
 func TestStore_GetStream_FinalRecheckUsesNewestLocalGenerationBeforeRemoteFallback(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 
 	flushed := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	flushed.autoFlush = false
@@ -580,7 +579,7 @@ func TestStore_GetStream_FinalRecheckUsesNewestLocalGenerationBeforeRemoteFallba
 
 func TestPackedRemoteReader_ReturnsUnexpectedEOFOnShortPackedBlock(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -602,13 +601,13 @@ func TestPackedRemoteReader_ReturnsUnexpectedEOFOnShortPackedBlock(t *testing.T)
 }
 
 type cancelOnRemoteEntryMissBucket struct {
-	objstore.Bucket
+	Backend
 	cancel       context.CancelFunc
 	manifestGets int
 }
 
 type staleEntryReadBucket struct {
-	objstore.Bucket
+	Backend
 	once    sync.Once
 	started chan struct{}
 	release chan struct{}
@@ -620,9 +619,9 @@ func (b *staleEntryReadBucket) Get(ctx context.Context, name string) (io.ReadClo
 		b.once.Do(func() { blocked = true })
 	}
 	if !blocked {
-		return b.Bucket.Get(ctx, name)
+		return b.Backend.Get(ctx, name)
 	}
-	reader, err := b.Bucket.Get(ctx, name)
+	reader, err := b.Backend.Get(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -641,7 +640,7 @@ func (b *staleEntryReadBucket) Get(ctx context.Context, name string) (io.ReadClo
 }
 
 func (b *cancelOnRemoteEntryMissBucket) Get(ctx context.Context, name string) (io.ReadCloser, error) {
-	reader, err := b.Bucket.Get(ctx, name)
+	reader, err := b.Backend.Get(ctx, name)
 	if strings.Contains(name, "entries/") {
 		b.cancel()
 	}
@@ -652,14 +651,14 @@ func (b *cancelOnRemoteEntryMissBucket) Get(ctx context.Context, name string) (i
 }
 
 type countingCheckpointBucket struct {
-	objstore.Bucket
+	Backend
 	mu              sync.Mutex
 	checkpointGets  int
 	remoteEntryGets int
 }
 
 func (b *countingCheckpointBucket) Get(ctx context.Context, name string) (io.ReadCloser, error) {
-	reader, err := b.Bucket.Get(ctx, name)
+	reader, err := b.Backend.Get(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -689,7 +688,7 @@ func (b *countingCheckpointBucket) remoteEntryCalls() int {
 
 func TestStore_DeleteTombstoneHidesOlderPackedRecord(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -711,7 +710,7 @@ func TestStore_DeleteTombstoneHidesOlderPackedRecord(t *testing.T) {
 
 func TestStore_DeleteDoesNotRemoveManifestWhenTombstoneIsStale(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -750,7 +749,7 @@ func TestStore_DeleteDoesNotRemoveManifestWhenTombstoneIsStale(t *testing.T) {
 
 func TestStore_DeleteRemoteOnlyKeyPreservesOtherCheckpointEntriesInSameShard(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	flushed := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	flushed.autoFlush = false
 	keyA, keyB := sameShardKeys("remote-delete-restart")
@@ -800,7 +799,7 @@ func TestStore_DeleteRemoteOnlyKeyPreservesOtherCheckpointEntriesInSameShard(t *
 
 func TestStore_GetStream_FallsBackToLegacyManifestRemoteData(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -823,7 +822,7 @@ func TestStore_GetStream_FallsBackToLegacyManifestRemoteData(t *testing.T) {
 }
 
 func TestStore_CanceledRemoteMissDoesNotFallBackToLegacyManifest(t *testing.T) {
-	base := objstore.NewInMemBucket()
+	base := NewMemBackend()
 	seed := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	blobPath := seed.blobPath("canceled-legacy", "v1")
 	require.NoError(t, base.Upload(context.Background(), blobPath, strings.NewReader("legacy")))
@@ -831,7 +830,7 @@ func TestStore_CanceledRemoteMissDoesNotFallBackToLegacyManifest(t *testing.T) {
 
 	for _, stat := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(context.Background())
-		bucket := &cancelOnRemoteEntryMissBucket{Bucket: base, cancel: cancel}
+		bucket := &cancelOnRemoteEntryMissBucket{Backend: base, cancel: cancel}
 		store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 		if stat {
 			_, err := store.Stat(ctx, "canceled-legacy")
@@ -846,7 +845,7 @@ func TestStore_CanceledRemoteMissDoesNotFallBackToLegacyManifest(t *testing.T) {
 
 func TestStore_GetStream_FallsBackToDefaultPageSizeForLegacyPagedManifest(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 

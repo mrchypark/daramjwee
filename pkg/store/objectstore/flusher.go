@@ -13,8 +13,6 @@ import (
 
 	"encoding/json"
 
-	"github.com/thanos-io/objstore"
-
 	"github.com/mrchypark/daramjwee"
 	internalshard "github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/shard"
 )
@@ -331,13 +329,13 @@ func (s *Store) clearLegacyManifests(ctx context.Context, entries map[string]loc
 			if marshalErr != nil {
 				return marshalErr
 			}
-			if uploadErr := s.bucket.Upload(ctx, s.gcReceiptPath(legacy.BlobPath), bytes.NewReader(data)); uploadErr != nil {
+			if uploadErr := s.bucket.Upload(ctx, s.gcReceiptPath(legacy.BlobPath), bytes.NewReader(data), WithContentSize(int64(len(data))), WithContentType("application/json")); uploadErr != nil {
 				return uploadErr
 			}
-		} else if !s.bucket.IsObjNotFoundErr(err) {
+		} else if !s.bucket.IsNotFound(err) {
 			return err
 		}
-		if err := s.bucket.Delete(ctx, s.manifestPath(key)); err != nil && !s.bucket.IsObjNotFoundErr(err) {
+		if err := s.bucket.Delete(ctx, s.manifestPath(key)); err != nil && !s.bucket.IsNotFound(err) {
 			return err
 		}
 	}
@@ -393,10 +391,10 @@ func (s *Store) finalizeUploadPlans(ctx context.Context, shardID string) error {
 		if err != nil {
 			return err
 		}
-		if err := s.bucket.Upload(ctx, s.uploadIntentPath(path), bytes.NewReader(data)); err != nil {
+		if err := s.bucket.Upload(ctx, s.uploadIntentPath(path), bytes.NewReader(data), WithContentSize(int64(len(data))), WithContentType("application/json")); err != nil {
 			return err
 		}
-		if err := s.bucket.Upload(ctx, s.gcReceiptPath(path), bytes.NewReader(data)); err != nil {
+		if err := s.bucket.Upload(ctx, s.gcReceiptPath(path), bytes.NewReader(data), WithContentSize(int64(len(data))), WithContentType("application/json")); err != nil {
 			return err
 		}
 		if err := s.bucket.Delete(ctx, s.uploadIntentPath(path)); ignoreNotFound(err, s.bucket) != nil {
@@ -431,7 +429,7 @@ func (s *Store) protectLiveUploadPlans(ctx context.Context, shardID string) erro
 		if err != nil {
 			return err
 		}
-		if err := s.bucket.Upload(ctx, s.uploadIntentPath(path), bytes.NewReader(data)); err != nil {
+		if err := s.bucket.Upload(ctx, s.uploadIntentPath(path), bytes.NewReader(data), WithContentSize(int64(len(data))), WithContentType("application/json")); err != nil {
 			return err
 		}
 		if err := s.bucket.Delete(ctx, s.gcReceiptPath(path)); ignoreNotFound(err, s.bucket) != nil {
@@ -523,17 +521,17 @@ func (s *Store) publishRemoteEntries(
 		if err != nil {
 			return nil, err
 		}
-		var uploadOpt objstore.ObjectUploadOption
+		var uploadOpt UploadOption
 		if prepared.RemoteVersionAbsent {
-			uploadOpt = objstore.WithIfNotExists()
+			uploadOpt = WithIfNotExists()
 		} else {
-			uploadOpt = objstore.WithIfMatch(&objstore.ObjectVersion{
-				Type:  objstore.ObjectVersionType(prepared.RemoteVersionType),
+			uploadOpt = WithIfMatch(&ObjectVersion{
+				Type:  VersionType(prepared.RemoteVersionType),
 				Value: prepared.RemoteVersionValue,
 			})
 		}
-		if err := s.bucket.Upload(ctx, s.remoteEntryPath(key), bytes.NewReader(data), uploadOpt); err != nil {
-			if !s.bucket.IsConditionNotMetErr(err) {
+		if err := s.bucket.Upload(ctx, s.remoteEntryPath(key), bytes.NewReader(data), uploadOpt, WithContentSize(int64(len(data))), WithContentType("application/json")); err != nil {
+			if !s.bucket.IsConditionNotMet(err) {
 				return nil, err
 			}
 			winner, err := s.loadRemoteEntryFreshRaw(ctx, key)
@@ -584,7 +582,7 @@ func (s *Store) prepareRemotePublication(ctx context.Context, key string, expect
 	}
 	attrs, err := s.bucket.Attributes(ctx, s.remoteEntryPath(key))
 	if err != nil {
-		if !s.bucket.IsObjNotFoundErr(err) {
+		if !s.bucket.IsNotFound(err) {
 			return localCatalogEntry{}, false, err
 		}
 		prepared.RemoteVersionAbsent = true
@@ -713,7 +711,7 @@ func (s *Store) flushPackedRecords(
 		_ = payload.Close()
 		return err
 	}
-	if err := s.uploadPackedBody(ctx, remotePath, payload); err != nil {
+	if err := s.uploadPackedBody(ctx, remotePath, payload, planned[0].entry.PendingRemoteSize); err != nil {
 		return err
 	}
 
@@ -723,8 +721,12 @@ func (s *Store) flushPackedRecords(
 	return nil
 }
 
-func (s *Store) uploadPackedBody(ctx context.Context, remotePath string, payload io.ReadCloser) error {
-	uploadErr := s.bucket.Upload(ctx, remotePath, payload)
+func (s *Store) uploadPackedBody(ctx context.Context, remotePath string, payload io.ReadCloser, size int64) error {
+	var opts []UploadOption
+	if size >= 0 {
+		opts = append(opts, WithContentSize(size))
+	}
+	uploadErr := s.bucket.Upload(ctx, remotePath, payload, opts...)
 	return errors.Join(uploadErr, payload.Close())
 }
 
@@ -750,7 +752,7 @@ func (s *Store) flushPendingRemoteRecords(
 		return s.resetPendingRemoteRecords(ctx, available)
 	}
 	attrs, err := s.bucket.Attributes(ctx, remotePath)
-	if err != nil && !s.bucket.IsObjNotFoundErr(err) {
+	if err != nil && !s.bucket.IsNotFound(err) {
 		return err
 	}
 	bodyReady := err == nil && attrs.Size == records[0].entry.PendingRemoteSize
@@ -789,7 +791,7 @@ func (s *Store) flushPendingRemoteRecords(
 				return err
 			}
 			defer releasePins()
-			if err := s.uploadPackedBody(ctx, remotePath, payload); err != nil {
+			if err := s.uploadPackedBody(ctx, remotePath, payload, size); err != nil {
 				return err
 			}
 		} else {
@@ -805,7 +807,7 @@ func (s *Store) flushPendingRemoteRecords(
 				return err
 			}
 			defer file.Close()
-			if err := s.bucket.Upload(ctx, remotePath, io.NewSectionReader(file, record.entry.Offset, record.entry.Length)); err != nil {
+			if err := s.bucket.Upload(ctx, remotePath, io.NewSectionReader(file, record.entry.Offset, record.entry.Length), WithContentSize(record.entry.Length)); err != nil {
 				return err
 			}
 		}
@@ -886,7 +888,7 @@ func (s *Store) flushDirectRecord(
 	if err := s.publishUploadIntent(ctx, remotePath); err != nil {
 		return err
 	}
-	if err := s.bucket.Upload(ctx, remotePath, io.NewSectionReader(file, record.entry.Offset, record.entry.Length)); err != nil {
+	if err := s.bucket.Upload(ctx, remotePath, io.NewSectionReader(file, record.entry.Offset, record.entry.Length), WithContentSize(record.entry.Length)); err != nil {
 		return err
 	}
 
@@ -1060,7 +1062,7 @@ func (s *Store) publishCheckpoint(ctx context.Context, shardID string, entries m
 	if err != nil {
 		return err
 	}
-	if err := s.bucket.Upload(ctx, internalshard.CheckpointObjectPath(s.prefix, shardID), bytes.NewReader(data)); err != nil {
+	if err := s.bucket.Upload(ctx, internalshard.CheckpointObjectPath(s.prefix, shardID), bytes.NewReader(data), WithContentSize(int64(len(data))), WithContentType("application/json")); err != nil {
 		return err
 	}
 	s.checkpointCache.Set(shardID, &payload, int64(len(data)))

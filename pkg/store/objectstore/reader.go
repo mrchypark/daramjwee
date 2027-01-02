@@ -41,7 +41,7 @@ func (s *Store) loadCheckpointSnapshotMode(ctx context.Context, shardID string, 
 
 	reader, err := s.bucket.Get(ctx, internalshard.CheckpointObjectPath(s.prefix, shardID))
 	if err != nil {
-		if s.bucket.IsObjNotFoundErr(err) {
+		if s.bucket.IsNotFound(err) {
 			return nil, daramjwee.ErrNotFound
 		}
 		return nil, err
@@ -109,7 +109,7 @@ func (s *Store) loadRemoteEntryDirect(ctx context.Context, key string, cacheResu
 		}
 		return validated, valErr
 	}
-	if !s.bucket.IsObjNotFoundErr(err) {
+	if !s.bucket.IsNotFound(err) {
 		return nil, err
 	}
 	return nil, daramjwee.ErrNotFound

@@ -13,7 +13,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,8 +20,6 @@ import (
 	"time"
 
 	"encoding/json"
-
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 	"github.com/mrchypark/daramjwee/pkg/store/objectstore/internal/blockcache"
@@ -78,7 +75,7 @@ func (s contextSemaphore) release() {
 // Store is a first-party object storage backend.
 // It currently publishes immutable blob versions via internal manifest pointers.
 type Store struct {
-	bucket              objstore.Bucket
+	bucket              Backend
 	logger              *slog.Logger
 	dataDir             string
 	prefix              string
@@ -133,7 +130,7 @@ var _ daramjwee.TierValidator = (*Store)(nil)
 var openCatalog = internalcatalog.Open
 
 // New creates a new object storage backend.
-func New(bucket objstore.Bucket, logger *slog.Logger, opts ...Option) *Store {
+func New(bucket Backend, logger *slog.Logger, opts ...Option) *Store {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
@@ -211,12 +208,11 @@ func New(bucket objstore.Bucket, logger *slog.Logger, opts ...Option) *Store {
 	return store
 }
 
-func validateRemoteEntryCAS(bucket objstore.Bucket) error {
+func validateRemoteEntryCAS(bucket Backend) error {
 	if bucket == nil {
 		return errors.New("objectstore: bucket is nil")
 	}
-	supported := bucket.SupportedObjectUploadOptions()
-	if !slices.Contains(supported, objstore.IfNotExists) || !slices.Contains(supported, objstore.IfMatch) {
+	if checker, ok := bucket.(ConditionalCapabilityChecker); ok && !checker.SupportsConditionalUploads() {
 		return errors.New("objectstore: bucket must support IfNotExists and IfMatch uploads")
 	}
 	return nil
@@ -536,7 +532,7 @@ func (s *Store) loadManifest(ctx context.Context, key string) (*manifest, error)
 
 	reader, err := s.bucket.Get(ctx, s.manifestPath(key))
 	if err != nil {
-		if s.bucket.IsObjNotFoundErr(err) {
+		if s.bucket.IsNotFound(err) {
 			return nil, daramjwee.ErrNotFound
 		}
 		return nil, err
@@ -583,7 +579,7 @@ func (s *Store) publishManifest(ctx context.Context, key, blobPath string, size 
 	if err != nil {
 		return err
 	}
-	return s.bucket.Upload(ctx, s.manifestPath(key), bytes.NewReader(manifestBytes))
+	return s.bucket.Upload(ctx, s.manifestPath(key), bytes.NewReader(manifestBytes), WithContentSize(int64(len(manifestBytes))), WithContentType("application/json"))
 }
 
 func (s *Store) loadPage(ctx context.Context, m *manifest, pageIndex int64) ([]byte, error) {
@@ -647,7 +643,7 @@ func (s *Store) publishUploadIntent(ctx context.Context, remotePath string) erro
 	if err != nil {
 		return err
 	}
-	return s.bucket.Upload(ctx, s.uploadIntentPath(remotePath), bytes.NewReader(data))
+	return s.bucket.Upload(ctx, s.uploadIntentPath(remotePath), bytes.NewReader(data), WithContentSize(int64(len(data))), WithContentType("application/json"))
 }
 
 func (s *Store) blobDir(key string) string {
@@ -785,8 +781,8 @@ func (s *Store) observeGeneration(generation uint64) {
 	}
 }
 
-func ignoreNotFound(err error, bucket objstore.Bucket) error {
-	if err == nil || bucket.IsObjNotFoundErr(err) {
+func ignoreNotFound(err error, bucket Backend) error {
+	if err == nil || bucket.IsNotFound(err) {
 		return nil
 	}
 	return err

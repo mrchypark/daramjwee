@@ -12,14 +12,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 )
 
 func TestStore_BlockCacheWarmHitAvoidsRemoteRangeRead(t *testing.T) {
 	ctx := context.Background()
-	bucket := &countingRangeBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &countingRangeBucket{Backend: NewMemBackend()}
 	seedRemotePackedStore(t, ctx, bucket, "warm-key", strings.Repeat("a", 96))
 
 	store := New(bucket, slog.New(slog.DiscardHandler),
@@ -41,8 +40,8 @@ func TestStore_BlockCacheWarmHitAvoidsRemoteRangeRead(t *testing.T) {
 func TestStore_BlockCacheDoesNotShareCallerContextAcrossConcurrentMisses(t *testing.T) {
 	ctx := context.Background()
 	bucket := &countingRangeBucket{
-		Bucket: objstore.NewInMemBucket(),
-		delay:  25 * time.Millisecond,
+		Backend: NewMemBackend(),
+		delay:   25 * time.Millisecond,
 	}
 	seedRemotePackedStore(t, ctx, bucket, "coalesce-key", strings.Repeat("b", 32))
 
@@ -85,7 +84,7 @@ func TestStore_BlockCacheDoesNotShareCallerContextAcrossConcurrentMisses(t *test
 
 func TestStore_BlockCacheUsesSegmentPathAndBlockIndexNotLogicalKey(t *testing.T) {
 	ctx := context.Background()
-	bucket := &countingRangeBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &countingRangeBucket{Backend: NewMemBackend()}
 	flushed := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithPackThreshold(1024),
@@ -126,7 +125,7 @@ func TestStore_BlockCacheUsesSegmentPathAndBlockIndexNotLogicalKey(t *testing.T)
 
 func TestStore_RemotePackedReadWithoutBlockCacheUsesSingleLogicalRange(t *testing.T) {
 	ctx := context.Background()
-	bucket := &countingRangeBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &countingRangeBucket{Backend: NewMemBackend()}
 	seedRemotePackedStore(t, ctx, bucket, "cold-packed-key", strings.Repeat("x", 256))
 
 	store := New(bucket, slog.New(slog.DiscardHandler),
@@ -144,8 +143,8 @@ func TestStore_RemotePackedReadWithoutBlockCacheUsesSingleLogicalRange(t *testin
 func TestStore_RemotePackedReadWithoutBlockCacheDoesNotCoalesceConcurrentReaders(t *testing.T) {
 	ctx := context.Background()
 	bucket := &countingRangeBucket{
-		Bucket: objstore.NewInMemBucket(),
-		delay:  25 * time.Millisecond,
+		Backend: NewMemBackend(),
+		delay:   25 * time.Millisecond,
 	}
 	seedRemotePackedStore(t, ctx, bucket, "cold-packed-concurrent", strings.Repeat("z", 256))
 
@@ -185,7 +184,7 @@ func TestStore_RemotePackedReadWithoutBlockCacheDoesNotCoalesceConcurrentReaders
 	assert.Greater(t, bucket.rangeCalls(), 1)
 }
 
-func seedRemotePackedStore(t *testing.T, ctx context.Context, bucket objstore.Bucket, key, body string) {
+func seedRemotePackedStore(t *testing.T, ctx context.Context, bucket Backend, key, body string) {
 	t.Helper()
 	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
@@ -214,7 +213,7 @@ func readAllStoreKey(t *testing.T, ctx context.Context, store *Store, key string
 }
 
 type countingRangeBucket struct {
-	objstore.Bucket
+	Backend
 	mu    sync.Mutex
 	reads int
 	delay time.Duration
@@ -224,7 +223,7 @@ func (b *countingRangeBucket) GetRange(ctx context.Context, name string, off, le
 	if b.delay > 0 {
 		time.Sleep(b.delay)
 	}
-	reader, err := b.Bucket.GetRange(ctx, name, off, length)
+	reader, err := b.Backend.GetRange(ctx, name, off, length)
 	if err != nil {
 		return nil, err
 	}

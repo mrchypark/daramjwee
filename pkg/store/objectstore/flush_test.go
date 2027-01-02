@@ -19,14 +19,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 )
 
 func TestStore_FlushUsesFreshCheckpointBaseWhenMemoryCacheIsEnabled(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	ttl := time.Hour
 	storeA := New(
 		bucket,
@@ -71,8 +70,8 @@ func TestStore_FlushUsesFreshCheckpointBaseWhenMemoryCacheIsEnabled(t *testing.T
 func TestStore_ConcurrentInstancesKeepDifferentKeysInSameShard(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	base := objstore.NewInMemBucket()
-	bucket := &checkpointRaceBucket{Bucket: base, release: make(chan struct{})}
+	base := NewMemBackend()
+	bucket := &checkpointRaceBucket{Backend: base, release: make(chan struct{})}
 	keyA := "concurrent-a"
 	var keyB string
 	for i := 0; ; i++ {
@@ -121,8 +120,8 @@ func TestStore_ConcurrentInstancesKeepDifferentKeysInSameShard(t *testing.T) {
 
 func TestStore_DeleteTombstoneIsRetriedAfterReopen(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &failFirstEntryUploadBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &failFirstEntryUploadBucket{Backend: base}
 	dataDir := t.TempDir()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	store.autoFlush = false
@@ -157,8 +156,8 @@ func TestStore_DeleteTombstoneIsRetriedAfterReopen(t *testing.T) {
 
 func TestStore_PendingRemotePayloadResumesAfterEntryFailureAndMissingLocalSegment(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &failFirstEntryUploadBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &failFirstEntryUploadBucket{Backend: base}
 	dataDir := t.TempDir()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1))
 	store.autoFlush = false
@@ -191,7 +190,7 @@ func TestStore_PendingRemotePayloadResumesAfterEntryFailureAndMissingLocalSegmen
 
 func TestStore_LegacyPartialPackedPlanDoesNotAdoptUnprotectedBody(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
+	base := NewMemBackend()
 	dataDir := t.TempDir()
 	remotePath := "segments/legacy-partial-pack"
 	require.NoError(t, base.Upload(ctx, remotePath, strings.NewReader("alphabravo")))
@@ -223,8 +222,8 @@ func TestStore_LegacyPartialPackedPlanDoesNotAdoptUnprotectedBody(t *testing.T) 
 
 func TestStore_MigratedMixedPackedPlanKeepsActiveIntent(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &failFirstActiveIntentUploadBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &failFirstActiveIntentUploadBucket{Backend: base}
 	dataDir := t.TempDir()
 	keyA, keyB := sameShardKeys("legacy-mixed-plan")
 	remotePath := joinPath("segments", shardForKey(keyA), "00000000000000000001-legacy.seg")
@@ -283,8 +282,8 @@ func TestStore_MigratedMixedPackedPlanKeepsActiveIntent(t *testing.T) {
 
 func TestStore_PackedUploadPlanSurvivesEntryFailureAndMissingSegments(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &failSecondEntryUploadBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &failSecondEntryUploadBucket{Backend: base}
 	dataDir := t.TempDir()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1<<20))
 	store.autoFlush = false
@@ -337,8 +336,8 @@ func TestStore_PackedPlanReplansAfterMemberReplacement(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			base := objstore.NewInMemBucket()
-			store := New(&failFirstPackedBodyBucket{Bucket: base}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
+			base := NewMemBackend()
+			store := New(&failFirstPackedBodyBucket{Backend: base}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
 			store.autoFlush = false
 			keyA, keyB := sameShardKeys("packed-member-replacement-" + name)
 			keys := []string{keyA, keyB}
@@ -369,8 +368,8 @@ func TestStore_PackedPlanReplansAfterMemberReplacement(t *testing.T) {
 
 func TestStore_PackedPlanReplansAfterMemberSegmentLoss(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	store := New(&failFirstPackedBodyBucket{Bucket: base}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
+	base := NewMemBackend()
+	store := New(&failFirstPackedBodyBucket{Backend: base}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1<<20))
 	store.autoFlush = false
 	keyA, keyB := sameShardKeys("packed-member-segment-loss")
 	writePendingObject(t, store, keyA, "alpha")
@@ -406,7 +405,7 @@ func TestStore_PackedPlanReplansAfterMemberSegmentLoss(t *testing.T) {
 
 func TestStore_PendingRemoteWithMissingSegmentDoesNotServeOlderRemote(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
+	base := NewMemBackend()
 	key := "pending-no-stale-fallback"
 	seed := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
 	seed.autoFlush = false
@@ -418,7 +417,7 @@ func TestStore_PendingRemoteWithMissingSegmentDoesNotServeOlderRemote(t *testing
 	require.NoError(t, seed.flushPending(ctx))
 
 	dataDir := t.TempDir()
-	store := New(&failFirstEntryUploadBucket{Bucket: base}, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1))
+	store := New(&failFirstEntryUploadBucket{Backend: base}, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1))
 	store.autoFlush = false
 	writer, err = store.BeginSet(ctx, key, &daramjwee.Metadata{CacheTag: "v2"})
 	require.NoError(t, err)
@@ -438,7 +437,7 @@ func TestStore_PendingRemoteWithMissingSegmentDoesNotServeOlderRemote(t *testing
 
 func TestStore_TombstoneReplayCannotOverwriteLaterRemoteWrite(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
+	base := NewMemBackend()
 	dataDir := t.TempDir()
 	storeA := New(base, slog.New(slog.DiscardHandler), WithDir(dataDir), WithPackThreshold(1))
 	storeB := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPackThreshold(1))
@@ -491,7 +490,7 @@ func TestStore_TombstoneReplayCannotOverwriteLaterRemoteWrite(t *testing.T) {
 
 func TestStore_CachedLegacyFallbackObservesLaterTombstone(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	seed := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	key := "cached-delete"
 	blobPath := seed.blobPath(key, seed.nextVersion())
@@ -513,7 +512,7 @@ func TestStore_CachedLegacyFallbackObservesLaterTombstone(t *testing.T) {
 
 func TestStore_PublishedDeleteDoesNotOverrideLaterRemoteWrite(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	dataDir := t.TempDir()
 	storeA := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	storeB := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
@@ -561,8 +560,8 @@ func TestStore_PublishedDeleteDoesNotOverrideLaterRemoteWrite(t *testing.T) {
 
 func TestStore_DeleteCleanupRetryDoesNotRepublishTombstone(t *testing.T) {
 	ctx := context.Background()
-	base := objstore.NewInMemBucket()
-	bucket := &failFirstManifestDeleteBucket{Bucket: base}
+	base := NewMemBackend()
+	bucket := &failFirstManifestDeleteBucket{Backend: base}
 	storeA := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	storeB := New(base, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	storeA.autoFlush = false
@@ -590,16 +589,16 @@ func TestStore_DeleteCleanupRetryDoesNotRepublishTombstone(t *testing.T) {
 }
 
 type failFirstEntryUploadBucket struct {
-	objstore.Bucket
+	Backend
 	once sync.Once
 }
 
 type failFirstActiveIntentUploadBucket struct {
-	objstore.Bucket
+	Backend
 	once sync.Once
 }
 
-func (b *failFirstActiveIntentUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *failFirstActiveIntentUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	failed := false
 	if strings.Contains(name, "/uploads/") || strings.HasPrefix(name, "uploads/") {
 		b.once.Do(func() { failed = true })
@@ -607,28 +606,28 @@ func (b *failFirstActiveIntentUploadBucket) Upload(ctx context.Context, name str
 	if failed {
 		return errors.New("active intent upload failed")
 	}
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }
 
 type failFirstPackedBodyBucket struct {
-	objstore.Bucket
+	Backend
 	once sync.Once
 }
 
 type failSecondEntryUploadBucket struct {
-	objstore.Bucket
+	Backend
 	mu      sync.Mutex
 	uploads int
 }
 
-type noConditionalUploadBucket struct{ objstore.Bucket }
+type noConditionalUploadBucket struct{ Backend }
 
-func (b *noConditionalUploadBucket) SupportedObjectUploadOptions() []objstore.ObjectUploadOptionType {
-	return nil
+func (b *noConditionalUploadBucket) SupportsConditionalUploads() bool {
+	return false
 }
 
 func TestStore_RejectsBucketWithoutConditionalEntryUploads(t *testing.T) {
-	store := New(&noConditionalUploadBucket{Bucket: objstore.NewInMemBucket()}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(&noConditionalUploadBucket{Backend: NewMemBackend()}, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	_, err := store.BeginSet(context.Background(), "unsupported-cas", nil)
 	require.ErrorContains(t, err, "must support IfNotExists and IfMatch")
 }
@@ -636,9 +635,9 @@ func TestStore_RejectsBucketWithoutConditionalEntryUploads(t *testing.T) {
 func TestStore_InvalidBucketLeavesLegacyCatalogUntouched(t *testing.T) {
 	tests := []struct {
 		name   string
-		bucket objstore.Bucket
+		bucket Backend
 	}{
-		{name: "unsupported", bucket: &noConditionalUploadBucket{Bucket: objstore.NewInMemBucket()}},
+		{name: "unsupported", bucket: &noConditionalUploadBucket{Backend: NewMemBackend()}},
 		{name: "nil"},
 	}
 	for _, tc := range tests {
@@ -664,7 +663,7 @@ func TestStore_InvalidBucketLeavesLegacyCatalogUntouched(t *testing.T) {
 }
 
 type failFirstManifestDeleteBucket struct {
-	objstore.Bucket
+	Backend
 	once sync.Once
 }
 
@@ -676,10 +675,10 @@ func (b *failFirstManifestDeleteBucket) Delete(ctx context.Context, name string)
 	if failed {
 		return errors.New("manifest delete failed")
 	}
-	return b.Bucket.Delete(ctx, name)
+	return b.Backend.Delete(ctx, name)
 }
 
-func (b *failFirstEntryUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *failFirstEntryUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	failed := false
 	if strings.Contains(name, "/entries/") || strings.HasPrefix(name, "entries/") {
 		b.once.Do(func() { failed = true })
@@ -687,10 +686,10 @@ func (b *failFirstEntryUploadBucket) Upload(ctx context.Context, name string, r 
 	if failed {
 		return errors.New("entry upload failed")
 	}
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }
 
-func (b *failFirstPackedBodyBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *failFirstPackedBodyBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	failed := false
 	if strings.Contains(name, "/segments/") || strings.HasPrefix(name, "segments/") {
 		b.once.Do(func() { failed = true })
@@ -698,10 +697,10 @@ func (b *failFirstPackedBodyBucket) Upload(ctx context.Context, name string, r i
 	if failed {
 		return errors.New("packed body upload failed")
 	}
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }
 
-func (b *failSecondEntryUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *failSecondEntryUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	if strings.Contains(name, "/entries/") || strings.HasPrefix(name, "entries/") {
 		b.mu.Lock()
 		b.uploads++
@@ -711,12 +710,12 @@ func (b *failSecondEntryUploadBucket) Upload(ctx context.Context, name string, r
 			return errors.New("entry upload failed")
 		}
 	}
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }
 
 func TestStore_FlushUploadsSealedLocalSegmentAsRemoteSegmentObject(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -740,7 +739,7 @@ func TestStore_FlushUploadsSealedLocalSegmentAsRemoteSegmentObject(t *testing.T)
 
 func TestStore_FlushPacksMultipleKeysIntoSingleRemoteSegment(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 	keyA, keyB := sameShardKeys("packed-key")
@@ -790,7 +789,7 @@ func TestStore_FlushPacksMultipleKeysIntoSingleRemoteSegment(t *testing.T) {
 
 func TestStore_FlushWritesShardScopedCheckpointWithoutKeyManifests(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 
@@ -817,7 +816,7 @@ func TestStore_FlushWritesShardScopedCheckpointWithoutKeyManifests(t *testing.T)
 func TestStore_FlushFailureKeepsShardPendingForRetry(t *testing.T) {
 	ctx := context.Background()
 	bucket := &failingUploadBucket{
-		Bucket: objstore.NewInMemBucket(),
+		Backend: NewMemBackend(),
 		failuresLeft: map[string]int{
 			"segments/": 1,
 		},
@@ -843,7 +842,7 @@ func TestStore_FlushFailureKeepsShardPendingForRetry(t *testing.T) {
 
 func TestStore_AutomaticFlushBacksOffAndResetsAfterSuccess(t *testing.T) {
 	bucket := &failingUploadBucket{
-		Bucket: objstore.NewInMemBucket(),
+		Backend: NewMemBackend(),
 		failuresLeft: map[string]int{
 			"segments/": 8,
 		},
@@ -882,7 +881,7 @@ func TestStore_AutomaticFlushBacksOffAndResetsAfterSuccess(t *testing.T) {
 
 func TestStore_AutomaticFlushKeepsOneRetryWhenNewShardIsQueued(t *testing.T) {
 	bucket := &failingUploadBucket{
-		Bucket: objstore.NewInMemBucket(),
+		Backend: NewMemBackend(),
 		failuresLeft: map[string]int{
 			"segments/": 1,
 		},
@@ -916,7 +915,7 @@ func TestStore_AutomaticFlushKeepsOneRetryWhenNewShardIsQueued(t *testing.T) {
 
 func TestStore_AutomaticFlushStopsAfterClose(t *testing.T) {
 	bucket := &failingUploadBucket{
-		Bucket: objstore.NewInMemBucket(),
+		Backend: NewMemBackend(),
 		failuresLeft: map[string]int{
 			"segments/": 2,
 		},
@@ -939,7 +938,7 @@ func TestStore_AutomaticFlushStopsAfterClose(t *testing.T) {
 
 func TestStore_CloseWaitsForAutomaticFlush(t *testing.T) {
 	bucket := &failingUploadBucket{
-		Bucket: objstore.NewInMemBucket(),
+		Backend: NewMemBackend(),
 		failuresLeft: map[string]int{
 			"segments/": 2,
 		},
@@ -1001,7 +1000,7 @@ func TestStore_CloseWaitsForAutomaticFlush(t *testing.T) {
 
 func TestStore_DeleteRepublishesCheckpointWithoutDeletedKey(t *testing.T) {
 	ctx := context.Background()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	store.autoFlush = false
 	keyA, keyB := sameShardKeys("delete-checkpoint")
@@ -1032,7 +1031,7 @@ func TestStore_DeleteRepublishesCheckpointWithoutDeletedKey(t *testing.T) {
 func TestStore_FlushReclaimsLocalSegmentAfterRemoteCommit(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	store.autoFlush = false
 
@@ -1064,7 +1063,7 @@ func TestStore_FlushReclaimsLocalSegmentAfterRemoteCommit(t *testing.T) {
 func TestStore_FlushDefersLocalSegmentReclaimUntilReaderCloses(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	store := New(bucket, slog.New(slog.DiscardHandler), WithDir(dataDir))
 	store.autoFlush = false
 
@@ -1104,7 +1103,7 @@ func localSegmentPaths(t *testing.T, dataDir string) []string {
 	return segments
 }
 
-func listObjectNames(t *testing.T, bucket objstore.Bucket, prefix string) []string {
+func listObjectNames(t *testing.T, bucket Backend, prefix string) []string {
 	t.Helper()
 
 	var names []string
@@ -1113,7 +1112,7 @@ func listObjectNames(t *testing.T, bucket objstore.Bucket, prefix string) []stri
 	return names
 }
 
-func collectObjectNames(t *testing.T, bucket objstore.Bucket, prefix string, names *[]string) {
+func collectObjectNames(t *testing.T, bucket Backend, prefix string, names *[]string) {
 	t.Helper()
 
 	err := bucket.Iter(context.Background(), prefix, func(name string) error {
@@ -1206,7 +1205,7 @@ func (s *manualFlushScheduler) len() int {
 	return len(s.scheduled)
 }
 
-func loadCheckpoint(t *testing.T, bucket objstore.Bucket, objectName string) checkpoint {
+func loadCheckpoint(t *testing.T, bucket Backend, objectName string) checkpoint {
 	t.Helper()
 
 	reader, err := bucket.Get(context.Background(), objectName)
@@ -1222,19 +1221,19 @@ func loadCheckpoint(t *testing.T, bucket objstore.Bucket, objectName string) che
 }
 
 type failingUploadBucket struct {
-	objstore.Bucket
+	Backend
 	mu           sync.Mutex
 	failuresLeft map[string]int
 }
 
 type checkpointRaceBucket struct {
-	objstore.Bucket
+	Backend
 	mu      sync.Mutex
 	waiters int
 	release chan struct{}
 }
 
-func (b *checkpointRaceBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *checkpointRaceBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	if strings.HasSuffix(name, "/latest.json") {
 		b.mu.Lock()
 		b.waiters++
@@ -1249,10 +1248,10 @@ func (b *checkpointRaceBucket) Upload(ctx context.Context, name string, r io.Rea
 			return ctx.Err()
 		}
 	}
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }
 
-func (b *failingUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...objstore.ObjectUploadOption) error {
+func (b *failingUploadBucket) Upload(ctx context.Context, name string, r io.Reader, opts ...UploadOption) error {
 	b.mu.Lock()
 	for prefix, remaining := range b.failuresLeft {
 		if strings.HasPrefix(name, prefix) && remaining > 0 {
@@ -1263,5 +1262,5 @@ func (b *failingUploadBucket) Upload(ctx context.Context, name string, r io.Read
 		}
 	}
 	b.mu.Unlock()
-	return b.Bucket.Upload(ctx, name, r, opts...)
+	return b.Backend.Upload(ctx, name, r, opts...)
 }

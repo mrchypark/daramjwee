@@ -8,8 +8,6 @@ import (
 
 	"log/slog"
 
-	"github.com/thanos-io/objstore"
-
 	"github.com/mrchypark/daramjwee"
 )
 
@@ -61,7 +59,7 @@ func BenchmarkStore_ReadRemotePackedWarmConcurrentSameKey(b *testing.B) {
 }
 
 func benchmarkLocalPublishedStore(b *testing.B) *Store {
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler),
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler),
 		WithPackThreshold(1<<20),
 		WithPageSize(32<<10),
 		WithDir(b.TempDir()),
@@ -81,7 +79,7 @@ func benchmarkLocalPublishedStore(b *testing.B) *Store {
 }
 
 func benchmarkRemotePackedStore(b *testing.B, enableCache bool) *Store {
-	bucket := objstore.NewInMemBucket()
+	bucket := NewMemBackend()
 	opts := []Option{
 		WithPackThreshold(1 << 20),
 		WithPageSize(32 << 10),

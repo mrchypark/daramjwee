@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"encoding/json"
-
-	"github.com/thanos-io/objstore"
 )
 
 func (s *Store) Compact(ctx context.Context, olderThan time.Duration) (SweepStats, error) {
@@ -89,7 +87,7 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 		stats.Scanned++
 		reader, err := s.bucket.Get(ctx, name) //nolint:govet // shadow: iterator callback error handling
 		if err != nil {
-			if s.bucket.IsObjNotFoundErr(err) {
+			if s.bucket.IsNotFound(err) {
 				return nil
 			}
 			return err
@@ -117,7 +115,7 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 		}
 		legacyManifests[key] = m.BlobPath
 		return nil
-	}, objstore.WithRecursiveIter())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +127,7 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 		stats.Scanned++
 		reader, getErr := s.bucket.Get(ctx, name)
 		if getErr != nil {
-			if s.bucket.IsObjNotFoundErr(getErr) {
+			if s.bucket.IsNotFound(getErr) {
 				return nil
 			}
 			return getErr
@@ -157,7 +155,7 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 		reachable[entry.SegmentPath] = struct{}{}
 		stats.Reachable++
 		return nil
-	}, objstore.WithRecursiveIter())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +184,7 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 		stats.Scanned++
 		reader, getErr := s.bucket.Get(ctx, name)
 		if getErr != nil {
-			if s.bucket.IsObjNotFoundErr(getErr) {
+			if s.bucket.IsNotFound(getErr) {
 				return nil
 			}
 			return getErr
@@ -211,7 +209,7 @@ func (s *Store) collectReachableRemotePaths(ctx context.Context, stats *SweepSta
 			stats.Reachable++
 		}
 		return nil
-	}, objstore.WithRecursiveIter())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +224,7 @@ func (s *Store) collectUploadIntentPaths(ctx context.Context, reachable map[stri
 		stats.Scanned++
 		reader, err := s.bucket.Get(ctx, name)
 		if err != nil {
-			if s.bucket.IsObjNotFoundErr(err) {
+			if s.bucket.IsNotFound(err) {
 				return nil
 			}
 			return err
@@ -249,7 +247,7 @@ func (s *Store) collectUploadIntentPaths(ctx context.Context, reachable map[stri
 		reachable[intent.RemotePath] = struct{}{}
 		stats.Reachable++
 		return nil
-	}, objstore.WithRecursiveIter())
+	})
 }
 
 func (s *Store) collectGCReceipts(ctx context.Context) (map[string]string, error) {
@@ -260,7 +258,7 @@ func (s *Store) collectGCReceipts(ctx context.Context) (map[string]string, error
 		}
 		reader, err := s.bucket.Get(ctx, name)
 		if err != nil {
-			if s.bucket.IsObjNotFoundErr(err) {
+			if s.bucket.IsNotFound(err) {
 				return nil
 			}
 			return err
@@ -275,7 +273,7 @@ func (s *Store) collectGCReceipts(ctx context.Context) (map[string]string, error
 		}
 		receipts[receipt.RemotePath] = name
 		return nil
-	}, objstore.WithRecursiveIter())
+	})
 	return receipts, err
 }
 
@@ -302,11 +300,15 @@ func (s *Store) collectRemoteCandidates(ctx context.Context, root string, cutoff
 		}
 		candidates = append(candidates, name)
 		return nil
-	}, objstore.WithRecursiveIter())
+	})
 	return candidates, err
 }
 
 func (s *Store) reclaimRemoteObjects(ctx context.Context, candidates []string, reachable map[string]struct{}, receipts map[string]string, stats *SweepStats) {
+	if batcher, ok := s.bucket.(BatchDeleter); ok {
+		s.reclaimRemoteObjectsBatch(ctx, batcher, candidates, reachable, receipts, stats)
+		return
+	}
 	for _, name := range candidates {
 		if _, ok := reachable[name]; ok {
 			continue
@@ -330,12 +332,65 @@ func (s *Store) reclaimRemoteObjects(ctx context.Context, candidates []string, r
 	}
 }
 
+func (s *Store) reclaimRemoteObjectsBatch(ctx context.Context, batcher BatchDeleter, candidates []string, reachable map[string]struct{}, receipts map[string]string, stats *SweepStats) {
+	var toDelete []string
+	for _, name := range candidates {
+		if _, ok := reachable[name]; ok {
+			continue
+		}
+		if _, ok := receipts[name]; !ok {
+			continue
+		}
+		toDelete = append(toDelete, name)
+	}
+	if len(toDelete) == 0 {
+		return
+	}
+
+	failedPayloads, err := batcher.DeleteBatch(ctx, toDelete)
+	if err != nil {
+		stats.Failed += len(toDelete)
+		s.logger.Warn("batch reclaim of remote objects failed", "count", len(toDelete), "err", err)
+		return
+	}
+
+	var receiptsToDelete []string
+	for _, name := range toDelete {
+		if delErr, failed := failedPayloads[name]; failed {
+			if ignoreNotFound(delErr, s.bucket) != nil {
+				stats.Failed++
+				s.logger.Warn("failed to reclaim remote object", "path", name, "err", delErr)
+			}
+			continue
+		}
+		stats.Deleted++
+		receiptsToDelete = append(receiptsToDelete, receipts[name])
+	}
+	if len(receiptsToDelete) == 0 {
+		return
+	}
+
+	failedReceipts, err := batcher.DeleteBatch(ctx, receiptsToDelete)
+	if err != nil {
+		stats.Failed += len(receiptsToDelete)
+		s.logger.Warn("batch delete of GC receipts failed", "count", len(receiptsToDelete), "err", err)
+		return
+	}
+	for receipt, delErr := range failedReceipts {
+		if ignoreNotFound(delErr, s.bucket) != nil {
+			stats.Failed++
+			s.logger.Warn("failed to clear GC receipt", "path", receipt, "err", delErr)
+		}
+	}
+}
+
 func (s *Store) pruneStaleCheckpoints(ctx context.Context, cutoff time.Time, immediate bool, stats *SweepStats) error {
 	root := ensureDir(joinPath(s.prefix, "checkpoints"))
 	if root == "" {
 		return nil
 	}
-	return s.bucket.Iter(ctx, root, func(name string) error {
+	var stale []string
+	if err := s.bucket.Iter(ctx, root, func(name string) error {
 		if strings.HasSuffix(name, "/") || path.Base(name) == "latest.json" {
 			return nil
 		}
@@ -345,14 +400,42 @@ func (s *Store) pruneStaleCheckpoints(ctx context.Context, cutoff time.Time, imm
 				return nil
 			}
 		}
+		stale = append(stale, name)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	if batcher, ok := s.bucket.(BatchDeleter); ok {
+		failed, err := batcher.DeleteBatch(ctx, stale)
+		if err != nil {
+			stats.Failed += len(stale)
+			s.logger.Warn("batch prune of stale checkpoints failed", "count", len(stale), "err", err)
+			return nil
+		}
+		for _, name := range stale {
+			if delErr, isFailed := failed[name]; isFailed {
+				if ignoreNotFound(delErr, s.bucket) != nil {
+					stats.Failed++
+					s.logger.Warn("failed to prune stale checkpoint", "path", name, "err", delErr)
+				}
+				continue
+			}
+			stats.Deleted++
+		}
+		return nil
+	}
+	for _, name := range stale {
 		if err := s.bucket.Delete(ctx, name); err != nil {
 			if ignoreNotFound(err, s.bucket) != nil {
 				stats.Failed++
 				s.logger.Warn("failed to prune stale checkpoint", "path", name, "err", err)
 			}
-			return nil
+			continue
 		}
 		stats.Deleted++
-		return nil
-	}, objstore.WithRecursiveIter())
+	}
+	return nil
 }

@@ -11,14 +11,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 )
 
 func TestStore_UsableThroughStoreInterface(t *testing.T) {
 	ctx := context.Background()
-	var store daramjwee.Store = New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler))
+	var store daramjwee.Store = New(NewMemBackend(), slog.New(slog.DiscardHandler))
 
 	writer, err := store.BeginSet(ctx, "iface-key", &daramjwee.Metadata{CacheTag: "v1"})
 	require.NoError(t, err)
@@ -40,7 +39,7 @@ func TestStore_UsableThroughStoreInterface(t *testing.T) {
 
 func TestStore_AbortLeavesNoVisibleEntry(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler))
 
 	writer, err := store.BeginSet(ctx, "abort-key", &daramjwee.Metadata{CacheTag: "v1"})
 	require.NoError(t, err)
@@ -54,7 +53,7 @@ func TestStore_AbortLeavesNoVisibleEntry(t *testing.T) {
 
 func TestStore_OverwriteReplacesVisibleValue(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler))
 
 	writeObject := func(etag, body string) {
 		t.Helper()
@@ -80,7 +79,7 @@ func TestStore_OverwriteReplacesVisibleValue(t *testing.T) {
 
 func TestStore_DeleteRemovesVisibility(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler))
 
 	writer, err := store.BeginSet(ctx, "delete-key", &daramjwee.Metadata{CacheTag: "v1"})
 	require.NoError(t, err)
@@ -95,7 +94,7 @@ func TestStore_DeleteRemovesVisibility(t *testing.T) {
 
 func TestStore_NegativeEntryWithNoBody(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler))
 
 	writer, err := store.BeginSet(ctx, "negative-key", &daramjwee.Metadata{
 		CacheTag:   "neg-v1",
@@ -118,7 +117,7 @@ func TestStore_NegativeEntryWithNoBody(t *testing.T) {
 
 func TestStore_MetadataRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler))
 	now := time.Now().Truncate(time.Millisecond)
 
 	writer, err := store.BeginSet(ctx, "meta-key", &daramjwee.Metadata{
@@ -145,7 +144,7 @@ func TestStore_InitErrorIsReturnedConsistentlyAcrossOperations(t *testing.T) {
 	require.NoError(t, file.Close())
 
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(file.Name()),
 	)
@@ -174,7 +173,7 @@ func TestStore_InitErrorPreservesUnderlyingFilesystemFailure(t *testing.T) {
 	require.NoError(t, file.Close())
 
 	store := New(
-		objstore.NewInMemBucket(),
+		NewMemBackend(),
 		slog.New(slog.DiscardHandler),
 		WithDir(file.Name()),
 	)
@@ -184,7 +183,7 @@ func TestStore_InitErrorPreservesUnderlyingFilesystemFailure(t *testing.T) {
 }
 
 func TestStore_OwnsObjectPathIncludesGCReceipts(t *testing.T) {
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPrefix("prod/cache"))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()), WithPrefix("prod/cache"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	assert.True(t, store.OwnsObjectPath("prod/cache/gc-receipts/00/receipt.json"))
@@ -192,7 +191,7 @@ func TestStore_OwnsObjectPathIncludesGCReceipts(t *testing.T) {
 }
 
 func TestStore_WriterConcurrentWriteAndAbortNoRace(t *testing.T) {
-	store := New(objstore.NewInMemBucket(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
+	store := New(NewMemBackend(), slog.New(slog.DiscardHandler), WithDir(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	ctx := context.Background()

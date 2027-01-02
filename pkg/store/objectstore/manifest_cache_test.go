@@ -14,19 +14,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thanos-io/objstore"
 
 	"github.com/mrchypark/daramjwee"
 )
 
 type countingManifestBucket struct {
-	objstore.Bucket
+	Backend
 	mu           sync.Mutex
 	manifestGets int
 }
 
 func (b *countingManifestBucket) Get(ctx context.Context, name string) (io.ReadCloser, error) {
-	reader, err := b.Bucket.Get(ctx, name)
+	reader, err := b.Backend.Get(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +45,7 @@ func (b *countingManifestBucket) manifestCalls() int {
 
 func TestStore_ManifestCacheAvoidsRepeatedManifestFetch(t *testing.T) {
 	ctx := context.Background()
-	bucket := &countingManifestBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &countingManifestBucket{Backend: NewMemBackend()}
 	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithManifestCache(1<<20),
@@ -84,7 +83,7 @@ func TestStore_ManifestCacheAvoidsRepeatedManifestFetch(t *testing.T) {
 
 func TestStore_ManifestCacheReloadsAfterTTL(t *testing.T) {
 	ctx := context.Background()
-	bucket := &countingManifestBucket{Bucket: objstore.NewInMemBucket()}
+	bucket := &countingManifestBucket{Backend: NewMemBackend()}
 	store := New(bucket, slog.New(slog.DiscardHandler),
 		WithDir(t.TempDir()),
 		WithManifestCache(1<<20),
